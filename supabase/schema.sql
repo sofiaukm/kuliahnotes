@@ -155,16 +155,19 @@ create policy "slides_delete_own" on public.slides
   );
 
 -- questions: owned through slides -> lectures.user_id
+-- Note: the ownership subquery must not select from public.questions,
+-- otherwise evaluating the policy recurses into itself (SQLSTATE 42P17,
+-- "infinite recursion detected in policy"). The current row is addressed
+-- directly as "questions" and joined via slides.
 
 drop policy if exists "questions_select_own" on public.questions;
 create policy "questions_select_own" on public.questions
   for select using (
     exists (
       select 1
-      from public.questions q
-      join public.slides s on s.id = q.slide_id
+      from public.slides s
       join public.lectures l on l.id = s.lecture_id
-      where q.id = questions.id and l.user_id = auth.uid()
+      where s.id = questions.slide_id and l.user_id = auth.uid()
     )
   );
 
@@ -184,10 +187,9 @@ create policy "questions_update_own" on public.questions
   for update using (
     exists (
       select 1
-      from public.questions q
-      join public.slides s on s.id = q.slide_id
+      from public.slides s
       join public.lectures l on l.id = s.lecture_id
-      where q.id = questions.id and l.user_id = auth.uid()
+      where s.id = questions.slide_id and l.user_id = auth.uid()
     )
   ) with check (
     exists (
@@ -203,10 +205,9 @@ create policy "questions_delete_own" on public.questions
   for delete using (
     exists (
       select 1
-      from public.questions q
-      join public.slides s on s.id = q.slide_id
+      from public.slides s
       join public.lectures l on l.id = s.lecture_id
-      where q.id = questions.id and l.user_id = auth.uid()
+      where s.id = questions.slide_id and l.user_id = auth.uid()
     )
   );
 

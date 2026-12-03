@@ -14,13 +14,13 @@ export default async function Kuliah() {
     redirect("/mula");
   }
 
-  const { data: profile } = await supabase
+  const { data: profileRow } = await supabase
     .from("profiles")
     .select("nickname")
     .eq("id", user.id)
     .maybeSingle();
 
-  const nickname = profile?.nickname?.trim();
+  const nickname = profileRow?.nickname?.trim();
   if (!nickname) {
     redirect("/mula");
   }
@@ -34,18 +34,18 @@ export default async function Kuliah() {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-10 p-8 sm:p-12">
       <header className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold tracking-tight">Hai, {nickname}</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Hi, {nickname}</h1>
         <KeluarButton />
       </header>
 
       <section className="flex flex-col gap-4">
         <div className="flex items-center justify-between">
-          <h2 className="text-xl font-semibold">Kuliah saya</h2>
+          <h2 className="text-xl font-semibold">My lectures</h2>
           <Link
             href="/kuliah/baru"
             className="rounded-full bg-foreground px-5 py-2 text-sm font-medium text-background transition-colors hover:bg-neutral-700 dark:hover:bg-neutral-300"
           >
-            Tambah kuliah
+            Add lecture
           </Link>
         </div>
 
@@ -61,11 +61,9 @@ export default async function Kuliah() {
                     {lecture.title}
                   </p>
                   <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-                    {lecture.course_code
-                      ? `${lecture.course_code} · `
-                      : ""}
-                    {lecture.slides[0]?.count ?? 0} slaid ·{" "}
-                    {new Date(lecture.created_at).toLocaleDateString("ms-MY", {
+                    {lecture.course_code ? `${lecture.course_code} · ` : ""}
+                    {lecture.slides[0]?.count ?? 0} slides ·{" "}
+                    {new Date(lecture.created_at).toLocaleDateString("en-GB", {
                       day: "numeric",
                       month: "long",
                       year: "numeric",
@@ -77,7 +75,7 @@ export default async function Kuliah() {
           </ul>
         ) : (
           <div className="rounded-2xl border border-black/[.08] p-8 text-center text-neutral-500 dark:border-white/[.145] dark:text-neutral-400">
-            Belum ada kuliah lagi.
+            No lectures yet.
           </div>
         )}
       </section>

@@ -19,7 +19,7 @@ export default function KeluarButton() {
       onClick={handleSignOut}
       className="rounded-full border border-black/[.08] px-5 py-2 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
     >
-      Keluar
+      Sign out
     </button>
   );
 }

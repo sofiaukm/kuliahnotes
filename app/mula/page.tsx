@@ -71,7 +71,7 @@ export default function Mula() {
         userId = data.user?.id;
       }
 
-      if (!userId) throw new Error("Sesi tidak dapat diwujudkan.");
+      if (!userId) throw new Error("Could not create a session.");
 
       const { error: profileError } = await supabase
         .from("profiles")
@@ -79,7 +79,7 @@ export default function Mula() {
 
       if (profileError) {
         logToServer(profileError);
-        setError("Nickname tidak dapat disimpan. Cuba lagi sebentar nanti.");
+        setError("Could not save your nickname. Please try again.");
         setErrorDetail(
           `${profileError.message} (code: ${profileError.code ?? "n/a"})`
         );
@@ -89,13 +89,13 @@ export default function Mula() {
       router.replace("/kuliah");
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      console.error("[mula]", detail);
+      console.error("[start]", detail);
       fetch("/api/log", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: "mula submit", detail }),
+        body: JSON.stringify({ source: "start submit", detail }),
       }).catch(() => {});
-      setError("Ada masalah. Cuba lagi sebentar nanti.");
+      setError("Something went wrong. Please try again.");
       setErrorDetail(detail);
     } finally {
       setLoading(false);
@@ -107,19 +107,19 @@ export default function Mula() {
       <div className="flex flex-col items-center gap-2 text-center">
         <h1 className="text-3xl font-bold tracking-tight">KuliahNotes</h1>
         <p className="text-neutral-600 dark:text-neutral-400">
-          Apakah nama panggilan anda?
+          What should we call you?
         </p>
       </div>
 
       {checking ? (
-        <p className="text-neutral-500 dark:text-neutral-400">Sedang memuat...</p>
+        <p className="text-neutral-500 dark:text-neutral-400">Loading...</p>
       ) : (
         <form
           onSubmit={handleContinue}
           className="flex w-full max-w-sm flex-col gap-4"
         >
           <label htmlFor="nickname" className="sr-only">
-            Nama panggilan
+            Nickname
           </label>
           <input
             id="nickname"
@@ -127,7 +127,7 @@ export default function Mula() {
             type="text"
             value={nickname}
             onChange={(e) => setNickname(e.target.value)}
-            placeholder="Nama panggilan"
+            placeholder="Nickname"
             required
             maxLength={50}
             className="h-12 rounded-full border border-black/[.08] bg-transparent px-5 text-base outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-400 dark:border-white/[.145] dark:focus:border-neutral-400"
@@ -137,7 +137,7 @@ export default function Mula() {
             disabled={loading}
             className="h-12 rounded-full bg-foreground px-8 text-lg font-medium text-background transition-colors hover:bg-neutral-700 disabled:opacity-50 dark:hover:bg-neutral-300"
           >
-            {loading ? "Sedang memproses..." : "Teruskan"}
+            {loading ? "Please wait..." : "Continue"}
           </button>
           {error && (
             <p role="alert" className="text-center text-sm text-red-500">

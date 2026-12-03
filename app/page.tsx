@@ -8,14 +8,14 @@ export default function Home() {
           KuliahNotes
         </h1>
         <p className="max-w-md text-lg text-neutral-600 dark:text-neutral-400">
-          Muat Naik Kuliah. Jawab. Fahamkan!
+          Upload. Answer. Understand.
         </p>
       </div>
       <Link
         href="/mula"
         className="rounded-full bg-foreground px-8 py-3 text-lg font-medium text-background transition-colors hover:bg-neutral-700 dark:hover:bg-neutral-300"
       >
-        Mula
+        Start
       </Link>
     </main>
   );

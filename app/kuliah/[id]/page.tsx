@@ -1,70 +1,114 @@
-"use client";
+import { notFound, redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import WatchLecture, { type SlideData } from "./watch-lecture";
+import GenerateQuestionsButton from "./generate-questions-button";
 
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import { useLectureStore } from "@/lib/store";
+export default async function KuliahDetail({
+  params,
+}: {
+  params: { id: string };
+}) {
+  const supabase = await createClient();
 
-export default function KuliahDetail() {
-  const params = useParams<{ id: string }>();
-  const lectureId = params.id;
-  const slides = useLectureStore((s) => s.lectures[lectureId]);
-  const [videoUrls, setVideoUrls] = useState<Record<number, string>>({});
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-  useEffect(() => {
-    if (!slides) return;
+  if (!user) {
+    redirect("/mula");
+  }
 
-    const urls: Record<number, string> = {};
-    for (const slide of slides) {
-      if (slide.video) {
-        urls[slide.idx] = URL.createObjectURL(slide.video);
-      }
-    }
-    setVideoUrls(urls);
+  const { data: lecture } = await supabase
+    .from("lectures")
+    .select("id, title, course_code, file_name, file_size")
+    .eq("id", params.id)
+    .eq("user_id", user.id)
+    .maybeSingle();
 
-    return () => {
-      for (const url of Object.values(urls)) {
-        URL.revokeObjectURL(url);
-      }
-    };
-  }, [slides]);
+  if (!lecture) {
+    notFound();
+  }
 
-  if (!slides) {
-    return (
-      <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-8 p-8 sm:p-12">
-        <p className="text-neutral-500 dark:text-neutral-400">
-          Sila pilih semula fail PPTX.
-        </p>
-      </main>
+  const { data: slides, error: slidesError } = await supabase
+    .from("slides")
+    .select(
+      "id, idx, text, has_video, skip_question, questions(id, prompt, expected_points, common_mistake, attempts(id))"
+    )
+    .eq("lecture_id", lecture.id)
+    .order("idx", { ascending: true });
+
+  if (slidesError) {
+    console.error(
+      `[lecture] slides query failed for lecture ${lecture.id}:`,
+      slidesError.code,
+      slidesError.message
     );
   }
 
-  return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-8 p-8 sm:p-12">
-      <h1 className="text-3xl font-bold tracking-tight">Slaid kuliah</h1>
+  const rawSlides = (slides ?? []) as Array<{
+    id: string;
+    idx: number;
+    text: string | null;
+    has_video: boolean | null;
+    skip_question: boolean | null;
+    questions: Array<{
+      id: string;
+      prompt: string | null;
+      expected_points: unknown;
+      common_mistake: string | null;
+      attempts: Array<{ id: string }> | null;
+    }> | null;
+  }>;
 
-      <ol className="flex flex-col gap-8">
-        {slides.map((slide) => (
-          <li key={slide.idx} className="flex flex-col gap-3">
-            <h2 className="text-lg font-semibold">Slide {slide.idx}</h2>
-            <p className="text-neutral-600 dark:text-neutral-400">
-              {slide.text || "(tiada teks)"}
-            </p>
-            {slide.hasVideo && videoUrls[slide.idx] ? (
-              <video
-                controls
-                src={videoUrls[slide.idx]}
-                className="w-full rounded-2xl border border-black/[.08] dark:border-white/[.145]"
-              />
-            ) : (
-              <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                {slide.hasVideo
-                  ? "Video tidak tersedia."
-                  : "Tiada video untuk slide ini."}
-              </p>
-            )}
-          </li>
-        ))}
-      </ol>
+  const slidesList: SlideData[] = rawSlides.map((slide) => {
+    const question = slide.questions?.[0] ?? null;
+
+    return {
+      id: slide.id,
+      idx: slide.idx,
+      text: slide.text ?? "",
+      hasVideo: slide.has_video ?? false,
+      skipQuestion: slide.skip_question ?? false,
+      question: question
+        ? {
+            id: question.id,
+            prompt: question.prompt ?? "",
+            expectedPoints: question.expected_points ?? null,
+            commonMistake: question.common_mistake ?? null,
+          }
+        : null,
+      answered: (question?.attempts?.length ?? 0) > 0,
+    };
+  });
+
+  return (
+    <main className="mx-auto flex min-h-screen w-full max-w-4xl flex-col gap-8 p-4 sm:p-8">
+      <header className="flex flex-col gap-1">
+        <h1 className="text-3xl font-bold tracking-tight">{lecture.title}</h1>
+        {lecture.course_code && (
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">
+            {lecture.course_code}
+          </p>
+        )}
+      </header>
+
+      <WatchLecture
+        lecture={{
+          id: lecture.id,
+          title: lecture.title,
+          courseCode: lecture.course_code,
+          fileName: lecture.file_name ?? "",
+          fileSize: lecture.file_size ?? 0,
+        }}
+        slides={slidesList}
+      />
+
+      <footer className="mt-4 border-t border-black/[.08] pt-6 dark:border-white/[.145]">
+        <GenerateQuestionsButton
+          lectureId={lecture.id}
+          hasQuestions={slidesList.some((slide) => slide.question !== null)}
+        />
+      </footer>
     </main>
   );
 }

@@ -1,33 +1,37 @@
 # KuliahNotes
 
-KuliahNotes membantu pelajar UKM memahami kuliah yang dirakam. Pelajar memuat naik fail slaid kuliah (.pptx), menonton video untuk setiap slaid, menjawab satu soalan bagi setiap slaid, dan menerima maklum balas daripada AI.
+KuliahNotes helps UKM students truly understand recorded lectures. The student uploads a lecture .pptx file, watches each slide's video, answers one question per slide, and gets instant AI feedback.
 
-## Untuk siapa?
+## Who is it for?
 
-Untuk pelajar Universiti Kebangsaan Malaysia (UKM) yang mahu fahamkan kandungan kuliah yang dirakam dan bukan sekadar menonton.
+For students of Universiti Kebangsaan Malaysia (UKM) who want to genuinely understand recorded lecture content and not just watch it.
 
-## Menjalankan secara lokal
+## Running locally
 
-1. Pastikan Node.js dipasang.
-2. Pasang dependencies:
+1. Make sure Node.js is installed.
+2. Install dependencies:
 
    ```bash
    npm install
    ```
 
-3. Salin `.env.example` ke `.env.local` dan isi nilai yang diperlukan:
+3. Copy `.env.example` to `.env.local` and fill in the required values:
 
    ```bash
    cp .env.example .env.local
    ```
 
-4. Mulakan pelayan pembangunan:
+4. Run the Supabase schema: create a Supabase project and run
+   `supabase/schema.sql` in the SQL editor. Also enable anonymous
+   sign-in under Authentication → Providers → Anonymous.
+
+5. Start the development server:
 
    ```bash
    npm run dev
    ```
 
-5. Buka <http://localhost:3000> dalam pelayar.
+6. Open <http://localhost:3000> in your browser.
 
 ---
 
