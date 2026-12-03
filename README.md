@@ -4,7 +4,7 @@ KuliahNotes membantu pelajar UKM memahami kuliah yang dirakam. Pelajar memuat na
 
 ## Untuk siapa?
 
-Untuk pelajar Universiti Kebangsaan Malaysia (UKM) yang mahu betul-betul faham kandungan kuliah yang dirakam dan bukan sekadar menonton.
+Untuk pelajar Universiti Kebangsaan Malaysia (UKM) yang mahu fahamkan kandungan kuliah yang dirakam dan bukan sekadar menonton.
 
 ## Menjalankan secara lokal
 
