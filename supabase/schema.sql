@@ -60,6 +60,20 @@ create table if not exists public.reviews (
   due_on date
 );
 
+-- Timestamped snapshot notes taken while watching a lecture.
+-- (Also created manually in Supabase; re-running is safe.)
+
+create table if not exists public.notes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid default auth.uid() references auth.users on delete cascade,
+  lecture_id uuid references public.lectures on delete cascade,
+  slide_id uuid references public.slides on delete cascade,
+  t_seconds int,
+  text text,
+  image text,
+  created_at timestamptz default now()
+);
+
 -- ================ Indexes ================
 
 -- The tutor's re-explanation is stored on the attempt so the watch page
@@ -74,6 +88,8 @@ create index if not exists attempts_question_id_idx on public.attempts (question
 create index if not exists attempts_user_id_idx on public.attempts (user_id);
 create index if not exists reviews_question_id_idx on public.reviews (question_id);
 create index if not exists reviews_user_id_idx on public.reviews (user_id);
+create index if not exists notes_lecture_id_idx on public.notes (lecture_id);
+create index if not exists notes_user_id_idx on public.notes (user_id);
 
 -- One review row per user, question and spaced-repetition step, so the
 -- grade route can upsert (onConflict question_id, user_id, step).
@@ -256,6 +272,20 @@ create policy "reviews_update_own" on public.reviews
 
 drop policy if exists "reviews_delete_own" on public.reviews;
 create policy "reviews_delete_own" on public.reviews
+  for delete using (auth.uid() = user_id);
+
+-- notes: own rows only
+
+drop policy if exists "notes_select_own" on public.notes;
+create policy "notes_select_own" on public.notes
+  for select using (auth.uid() = user_id);
+
+drop policy if exists "notes_insert_own" on public.notes;
+create policy "notes_insert_own" on public.notes
+  for insert with check (auth.uid() = user_id);
+
+drop policy if exists "notes_delete_own" on public.notes;
+create policy "notes_delete_own" on public.notes
   for delete using (auth.uid() = user_id);
 
 -- ================ Grants ================

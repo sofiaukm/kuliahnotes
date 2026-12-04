@@ -1,11 +1,16 @@
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import LectureView, { type SlideData } from "./lecture-view";
+import LectureView, {
+  type NoteData,
+  type SlideData,
+} from "./lecture-view";
 
 export default async function KuliahDetail({
   params,
+  searchParams,
 }: {
   params: { id: string };
+  searchParams: { slide?: string; t?: string };
 }) {
   const supabase = await createClient();
 
@@ -194,6 +199,43 @@ export default async function KuliahDetail({
     );
   }
 
+  // Load the user's notes for this lecture, ordered by slide and time.
+
+  const { data: notesRows, error: notesError } = await supabase
+    .from("notes")
+    .select("id, slide_id, t_seconds, text, image, created_at")
+    .eq("lecture_id", lecture.id)
+    .eq("user_id", user.id)
+    .order("t_seconds", { ascending: true });
+
+  if (notesError) {
+    console.error(
+      `[lecture] notes query failed for lecture ${lecture.id}:`,
+      notesError.code,
+      notesError.message
+    );
+  }
+
+  const slideIdxById = new Map(slidesList.map((s) => [s.id, s.idx]));
+
+  const notes: NoteData[] = (notesRows ?? [])
+    .filter((note) => slideIdxById.has(note.slide_id))
+    .map((note) => ({
+      id: note.id,
+      slideId: note.slide_id,
+      slideIdx: slideIdxById.get(note.slide_id) ?? 0,
+      tSeconds: note.t_seconds ?? 0,
+      text: note.text ?? "",
+      image: note.image ?? null,
+    }))
+    .sort((a, b) => a.slideIdx - b.slideIdx || a.tSeconds - b.tSeconds);
+
+  // Deep link: /kuliah/[id]?slide=4&t=72 opens that slide at that time
+  // once the PPTX file has been selected.
+
+  const deepLinkSlide = Number.parseInt(searchParams.slide ?? "", 10);
+  const deepLinkT = Number.parseInt(searchParams.t ?? "", 10);
+
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-4xl flex-col gap-8 p-4 sm:p-8">
       <header className="flex flex-col gap-1">
@@ -214,6 +256,11 @@ export default async function KuliahDetail({
           fileSize: lecture.file_size ?? 0,
         }}
         slides={slidesList}
+        notes={notes}
+        deepLink={{
+          slide: Number.isFinite(deepLinkSlide) ? deepLinkSlide : null,
+          t: Number.isFinite(deepLinkT) ? deepLinkT : null,
+        }}
       />
     </main>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 import { parsePptx } from "@/lib/parse-pptx";
 import { useLectureStore } from "@/lib/store";
 
@@ -33,6 +34,15 @@ type LectureInfo = {
   fileSize: number;
 };
 
+type NoteData = {
+  id: string;
+  slideId: string;
+  slideIdx: number;
+  tSeconds: number;
+  text: string;
+  image: string | null;
+};
+
 type Grade = {
   verdict: "correct" | "partial" | "incorrect";
   feedback: string;
@@ -40,13 +50,23 @@ type Grade = {
   explain: string | null;
 };
 
+function formatTime(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
 export default function WatchLecture({
   lecture,
   slides,
+  notes,
+  deepLink,
   onFileReadyChange,
 }: {
   lecture: LectureInfo;
   slides: SlideData[];
+  notes: NoteData[];
+  deepLink: { slide: number | null; t: number | null };
   onFileReadyChange?: (ready: boolean) => void;
 }) {
   const storedSlides = useLectureStore((s) => s.lectures[lecture.id]);
@@ -58,6 +78,14 @@ export default function WatchLecture({
   const [fileReady, setFileReady] = useState(hasBlobs);
   const [parseStatus, setParseStatus] = useState<string | null>(null);
   const [slidesState, setSlidesState] = useState<SlideData[]>(slides);
+  const [notesState, setNotesState] = useState<NoteData[]>(notes);
+
+  // Keep the local notes copy in sync when the server re-renders
+  // (e.g. after router.refresh()).
+
+  useEffect(() => {
+    setNotesState(notes);
+  }, [notes]);
 
   // When the server re-renders with fresh slides (e.g. after the
   // questions were regenerated and router.refresh() ran), replace the
@@ -123,6 +151,24 @@ export default function WatchLecture({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Notes: capture box state (the notes list lives above, synced with
+  // the server-provided notes prop).
+
+  const [noteBox, setNoteBox] = useState<{
+    slideId: string;
+    slideIdx: number;
+    tSeconds: number;
+    image: string;
+  } | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
+
+  // Pending seek: applied as soon as the target slide's video element
+  // exists (used by note clicks and the ?slide=&t= deep link).
+
+  const pendingSeekRef = useRef<number | null>(null);
+
   const currentSlide = slidesState[currentIdx];
   const currentBlob = useMemo(
     () => storedSlides?.find((s) => s.idx === currentSlide?.idx)?.video ?? null,
@@ -151,6 +197,7 @@ export default function WatchLecture({
     if (index < 0 || index >= slidesState.length) return;
     setCurrentIdx(index);
     setShowQuestion(false);
+    setNoQuestionCard(false);
     setAnswerAgain(false);
     setAnswer("");
     setAnswerSaved(false);
@@ -161,17 +208,186 @@ export default function WatchLecture({
   }
 
   // When a slide becomes current (or its object URL changes), start
-  // playback from the beginning; autoplay may be blocked by the browser,
-  // in which case the student presses play manually.
+  // playback: from the pending seek time if one is waiting (note click
+  // or deep link), otherwise from the beginning. Autoplay may be
+  // blocked by the browser, in which case the student presses play.
 
   useEffect(() => {
     if (!currentSlide || !videoUrl) return;
     const video = videoRef.current;
     if (!video) return;
 
+    if (pendingSeekRef.current !== null) {
+      const target = pendingSeekRef.current;
+      pendingSeekRef.current = null;
+
+      const seekAndPlay = () => {
+        try {
+          video.currentTime = target;
+        } catch {
+          // Seeking before metadata is ready throws; retry on the
+          // next loadedmetadata event handled below.
+        }
+        void video.play().catch(() => {});
+      };
+
+      if (video.readyState >= 1) {
+        seekAndPlay();
+      } else {
+        video.addEventListener("loadedmetadata", seekAndPlay, {
+          once: true,
+        });
+      }
+      return;
+    }
+
     video.currentTime = 0;
     void video.play().catch(() => {});
   }, [currentSlide, videoUrl]);
+
+  // Deep link: once the file is ready, open the requested slide and
+  // seek to the requested time.
+
+  useEffect(() => {
+    if (!fileReady) return;
+    if (deepLink.slide === null) return;
+
+    const targetIdx = deepLink.slide - 1;
+    if (targetIdx < 0 || targetIdx >= slidesState.length) return;
+
+    pendingSeekRef.current = deepLink.t ?? 0;
+    if (targetIdx !== currentIdx) {
+      goToSlide(targetIdx);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileReady]);
+
+  function seekToSlideAndTime(slideIdx: number, tSeconds: number) {
+    const targetIdx = slideIdx - 1;
+    if (targetIdx < 0 || targetIdx >= slidesState.length) return;
+
+    pendingSeekRef.current = tSeconds;
+    if (targetIdx !== currentIdx) {
+      goToSlide(targetIdx);
+    } else {
+      const video = videoRef.current;
+      if (video) {
+        video.currentTime = tSeconds;
+        void video.play().catch(() => {});
+      }
+      pendingSeekRef.current = null;
+    }
+  }
+
+  function handleTakeNote() {
+    if (!currentSlide) return;
+
+    const video = videoRef.current;
+
+    // Slides without a video: open the same box without a screenshot,
+    // labelled "Slide N", saving with t_seconds = 0 and no image.
+
+    if (!video || !videoUrl) {
+      setNoteBox({
+        slideId: currentSlide.id,
+        slideIdx: currentSlide.idx,
+        tSeconds: 0,
+        image: "",
+      });
+      setNoteText("");
+      setNoteError(null);
+      return;
+    }
+
+    video.pause();
+
+    // Capture the current frame, scaled to max 640px wide, JPEG 0.7.
+
+    const scale = Math.min(1, 640 / (video.videoWidth || 640));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    setNoteBox({
+      slideId: currentSlide.id,
+      slideIdx: currentSlide.idx,
+      tSeconds: Math.floor(video.currentTime),
+      image: canvas.toDataURL("image/jpeg", 0.7),
+    });
+    setNoteText("");
+    setNoteError(null);
+  }
+
+  async function handleSaveNote() {
+    if (!noteBox) return;
+
+    const supabase = createClient();
+    setSavingNote(true);
+    setNoteError(null);
+    try {
+      const { data: saved, error: insertError } = await supabase
+        .from("notes")
+        .insert({
+          lecture_id: lecture.id,
+          slide_id: noteBox.slideId,
+          t_seconds: noteBox.tSeconds,
+          text: noteText.trim() || null,
+          image: noteBox.image || null,
+        })
+        .select("id")
+        .single();
+
+      if (insertError) throw insertError;
+
+      setNotesState((prev) =>
+        [
+          ...prev,
+          {
+            id: saved.id,
+            slideId: noteBox.slideId,
+            slideIdx: noteBox.slideIdx,
+            tSeconds: noteBox.tSeconds,
+            text: noteText.trim(),
+            image: noteBox.image || null,
+          },
+        ].sort((a, b) => a.slideIdx - b.slideIdx || a.tSeconds - b.tSeconds)
+      );
+      setNoteBox(null);
+      setNoteText("");
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error("[watch] note save failed:", detail);
+      setNoteError("Could not save the note. Please try again.");
+    } finally {
+      setSavingNote(false);
+    }
+  }
+
+  async function handleDeleteNote(noteId: string) {
+    const supabase = createClient();
+    try {
+      const { error: deleteError } = await supabase
+        .from("notes")
+        .delete()
+        .eq("id", noteId);
+
+      if (deleteError) throw deleteError;
+
+      setNotesState((prev) => prev.filter((n) => n.id !== noteId));
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error("[watch] note delete failed:", detail);
+    }
+  }
+
+  // Slides without a question: when their video ends, show a small
+  // "No question for this slide." card instead of auto-advancing.
+
+  const [noQuestionCard, setNoQuestionCard] = useState(false);
 
   function handleVideoEnded() {
     if (!currentSlide) return;
@@ -180,6 +396,11 @@ export default function WatchLecture({
       setShowQuestion(true);
       const video = videoRef.current;
       if (video) video.pause();
+      return;
+    }
+
+    if (currentSlide.skipQuestion || !currentSlide.question) {
+      setNoQuestionCard(true);
       return;
     }
 
@@ -398,19 +619,146 @@ export default function WatchLecture({
               Next slide
             </button>
           </div>
-          <button
-            type="button"
-            onClick={handleReplay}
-            disabled={!videoUrl}
-            className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
-          >
-            Replay this slide
-          </button>
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={handleReplay}
+              disabled={!videoUrl}
+              className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
+            >
+              Replay this slide
+            </button>
+            <button
+              type="button"
+              onClick={handleTakeNote}
+              className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
+            >
+              Take note
+            </button>
+          </div>
         </div>
 
         <p className="text-neutral-600 dark:text-neutral-400">
           {currentSlide?.text || "(no text)"}
         </p>
+
+        {currentSlide &&
+          (currentSlide.skipQuestion || !currentSlide.question) && (
+            <p className="text-sm text-neutral-500 dark:text-neutral-400">
+              No question for this slide.
+            </p>
+          )}
+
+        {noQuestionCard && currentSlide && (
+          <div className="flex flex-col gap-3 rounded-2xl border border-black/[.08] p-5 dark:border-white/[.145]">
+            <p className="text-sm font-medium">No question for this slide.</p>
+            <button
+              type="button"
+              onClick={() => goToSlide(currentIdx + 1)}
+              disabled={currentIdx === slidesState.length - 1}
+              className="h-11 self-start rounded-full bg-foreground px-6 text-sm font-medium text-background transition-colors hover:bg-neutral-700 disabled:opacity-50 dark:hover:bg-neutral-300"
+            >
+              Next slide
+            </button>
+          </div>
+        )}
+
+        {noteBox && (
+          <div className="flex flex-col gap-4 rounded-2xl border border-black/[.08] p-5 dark:border-white/[.145]">
+            {noteBox.image && (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={noteBox.image}
+                alt={`Slide ${noteBox.slideIdx} snapshot`}
+                className="w-full max-w-sm rounded-xl"
+              />
+            )}
+            <p className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
+              {noteBox.image
+                ? `Slide ${noteBox.slideIdx} · ${formatTime(noteBox.tSeconds)}`
+                : `Slide ${noteBox.slideIdx}`}
+            </p>
+            <textarea
+              value={noteText}
+              onChange={(e) => setNoteText(e.target.value)}
+              rows={2}
+              placeholder="Your note (optional)"
+              className="w-full rounded-2xl border border-black/[.08] bg-transparent p-3 text-sm outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-400 dark:border-white/[.145] dark:focus:border-neutral-400"
+            />
+            {noteError && (
+              <p role="alert" className="text-sm text-red-500">
+                {noteError}
+              </p>
+            )}
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setNoteBox(null)}
+                className="h-10 rounded-full border border-black/[.08] px-5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveNote}
+                disabled={savingNote}
+                className="h-10 rounded-full bg-foreground px-5 text-sm font-medium text-background transition-colors hover:bg-neutral-700 disabled:opacity-50 dark:hover:bg-neutral-300"
+              >
+                {savingNote ? "Saving..." : "Save note"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <section className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold">My notes</h2>
+          {notesState.length === 0 ? (
+            <p className="text-sm text-neutral-500 dark:text-neutral-400">
+              No notes yet. Press Take note while watching.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {notesState.map((note) => (
+                <li
+                  key={note.id}
+                  className="flex items-start gap-4 rounded-2xl border border-black/[.08] p-4 dark:border-white/[.145]"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      seekToSlideAndTime(note.slideIdx, note.tSeconds)
+                    }
+                    className="flex min-w-0 flex-1 items-start gap-4 text-left"
+                  >
+                    {note.image && (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={note.image}
+                        alt={`Slide ${note.slideIdx} snapshot`}
+                        className="h-16 w-28 shrink-0 rounded-lg object-cover"
+                      />
+                    )}
+                    <span className="flex min-w-0 flex-col gap-1">
+                      <span className="text-sm font-medium text-neutral-600 dark:text-neutral-400">
+                        {`Slide ${note.slideIdx} · ${formatTime(note.tSeconds)}`}
+                      </span>
+                      {note.text && (
+                        <span className="text-sm">{note.text}</span>
+                      )}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteNote(note.id)}
+                    className="shrink-0 text-xs text-neutral-400 underline underline-offset-2 transition-colors hover:text-red-500"
+                  >
+                    Delete
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         {showQuestion && currentSlide?.question && !answerSaved && (
           <div className="rounded-2xl border border-black/[.08] p-5 dark:border-white/[.145]">

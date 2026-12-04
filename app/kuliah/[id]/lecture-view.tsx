@@ -6,6 +6,15 @@ import GenerateQuestionsButton from "./generate-questions-button";
 
 export type { SlideData };
 
+export type NoteData = {
+  id: string;
+  slideId: string;
+  slideIdx: number;
+  tSeconds: number;
+  text: string;
+  image: string | null;
+};
+
 type LectureInfo = {
   id: string;
   title: string;
@@ -17,9 +26,13 @@ type LectureInfo = {
 export default function LectureView({
   lecture,
   slides,
+  notes,
+  deepLink,
 }: {
   lecture: LectureInfo;
   slides: SlideData[];
+  notes: NoteData[];
+  deepLink: { slide: number | null; t: number | null };
 }) {
   const [fileReady, setFileReady] = useState(false);
 
@@ -28,6 +41,8 @@ export default function LectureView({
       <WatchLecture
         lecture={lecture}
         slides={slides}
+        notes={notes}
+        deepLink={deepLink}
         onFileReadyChange={setFileReady}
       />
 
