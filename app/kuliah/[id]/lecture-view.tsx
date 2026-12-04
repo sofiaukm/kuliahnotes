@@ -3,6 +3,8 @@
 import { useState } from "react";
 import WatchLecture, { type SlideData } from "./watch-lecture";
 import GenerateQuestionsButton from "./generate-questions-button";
+import RemoveSavedVideosButton from "./remove-saved-videos-button";
+import DeleteLectureButton from "./delete-lecture-button";
 
 export type { SlideData };
 
@@ -50,14 +52,16 @@ export default function LectureView({
       />
 
       {fileReady && (
-        <footer className="mt-4 border-t border-black/[.08] pt-4 dark:border-white/[.145]">
-          <p className="mb-2 text-xs uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
+        <footer className="mt-4 flex flex-col gap-4 border-t border-black/[.08] pt-4 dark:border-white/[.145]">
+          <p className="text-xs uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
             More options
           </p>
           <GenerateQuestionsButton
             lectureId={lecture.id}
             hasQuestions={slides.some((slide) => slide.question !== null)}
           />
+          <RemoveSavedVideosButton lectureId={lecture.id} />
+          <DeleteLectureButton lectureId={lecture.id} />
         </footer>
       )}
     </>

@@ -4,6 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { parsePptx } from "@/lib/parse-pptx";
 import { downloadRevisionPdf } from "@/lib/revision-pdf";
+import {
+  loadLectureVideos,
+  saveLectureVideos,
+} from "@/lib/video-cache";
 import { useLectureStore } from "@/lib/store";
 
 export type SlideData = {
@@ -79,9 +83,48 @@ export default function WatchLecture({
   const [checkingFile, setCheckingFile] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [fileReady, setFileReady] = useState(hasBlobs);
+  const [cacheLoading, setCacheLoading] = useState(!hasBlobs);
   const [parseStatus, setParseStatus] = useState<string | null>(null);
   const [slidesState, setSlidesState] = useState<SlideData[]>(slides);
   const [notesState, setNotesState] = useState<NoteData[]>(notes);
+
+  // Try the IndexedDB video cache before showing the file picker, so
+  // the student only selects the PPTX once per device. A miss or a
+  // storage error falls back to the picker without breaking anything.
+
+  useEffect(() => {
+    if (hasBlobs) {
+      setCacheLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    (async () => {
+      const cached = await loadLectureVideos(lecture.id, slides.length);
+
+      if (cancelled) return;
+      setCacheLoading(false);
+
+      if (!cached) return;
+
+      setLecture(
+        lecture.id,
+        cached.map((slide) => ({
+          idx: slide.idx,
+          text: "",
+          hasVideo: slide.video !== null,
+          video: slide.video,
+        }))
+      );
+      setFileReady(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lecture.id, hasBlobs]);
 
   // Keep the local notes copy in sync when the server re-renders
   // (e.g. after router.refresh()).
@@ -469,15 +512,30 @@ export default function WatchLecture({
         setParseStatus(`Reading slide ${current} of ${total}...`);
       });
 
-      setLecture(
-        lecture.id,
-        parsed.map((slide) => ({
-          idx: slide.idx,
-          text: slide.text,
-          hasVideo: slide.video !== null,
-          video: slide.video,
-        }))
-      );
+      const storeSlides = parsed.map((slide) => ({
+        idx: slide.idx,
+        text: slide.text,
+        hasVideo: slide.video !== null,
+        video: slide.video,
+      }));
+
+      setLecture(lecture.id, storeSlides);
+
+      // Persist the videos so this device can skip the file picker
+      // next time. Best-effort: a storage failure (quota, private
+      // mode) keeps everything working via the in-memory store.
+
+      try {
+        await saveLectureVideos(
+          lecture.id,
+          parsed.map((slide) => ({ idx: slide.idx, video: slide.video }))
+        );
+      } catch (err) {
+        console.warn(
+          "[watch] could not save videos to this device:",
+          err instanceof Error ? err.message : err
+        );
+      }
 
       setParseStatus(null);
       setFileReady(true);
@@ -573,6 +631,16 @@ export default function WatchLecture({
       <p className="text-neutral-500 dark:text-neutral-400">
         This lecture has no slides.
       </p>
+    );
+  }
+
+  if (cacheLoading) {
+    return (
+      <div className="flex flex-col items-center gap-4 rounded-2xl border border-black/[.08] p-8 dark:border-white/[.145]">
+        <p className="text-center text-neutral-600 dark:text-neutral-400">
+          Checking this device for saved videos...
+        </p>
+      </div>
     );
   }
 
