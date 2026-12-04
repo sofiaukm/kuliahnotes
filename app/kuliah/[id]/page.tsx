@@ -1,7 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import WatchLecture, { type SlideData } from "./watch-lecture";
-import GenerateQuestionsButton from "./generate-questions-button";
+import LectureView, { type SlideData } from "./lecture-view";
 
 export default async function KuliahDetail({
   params,
@@ -206,7 +205,7 @@ export default async function KuliahDetail({
         )}
       </header>
 
-      <WatchLecture
+      <LectureView
         lecture={{
           id: lecture.id,
           title: lecture.title,
@@ -216,13 +215,6 @@ export default async function KuliahDetail({
         }}
         slides={slidesList}
       />
-
-      <footer className="mt-4 border-t border-black/[.08] pt-6 dark:border-white/[.145]">
-        <GenerateQuestionsButton
-          lectureId={lecture.id}
-          hasQuestions={slidesList.some((slide) => slide.question !== null)}
-        />
-      </footer>
     </main>
   );
 }

@@ -43,9 +43,11 @@ type Grade = {
 export default function WatchLecture({
   lecture,
   slides,
+  onFileReadyChange,
 }: {
   lecture: LectureInfo;
   slides: SlideData[];
+  onFileReadyChange?: (ready: boolean) => void;
 }) {
   const storedSlides = useLectureStore((s) => s.lectures[lecture.id]);
   const setLecture = useLectureStore((s) => s.setLecture);
@@ -56,6 +58,13 @@ export default function WatchLecture({
   const [fileReady, setFileReady] = useState(hasBlobs);
   const [parseStatus, setParseStatus] = useState<string | null>(null);
   const [slidesState, setSlidesState] = useState<SlideData[]>(slides);
+
+  // Report the initial file state (blobs may already be in the store
+  // from the upload flow) and every later change to the parent.
+
+  useEffect(() => {
+    onFileReadyChange?.(fileReady);
+  }, [fileReady, onFileReadyChange]);
 
   const [currentIdx, setCurrentIdx] = useState(() => {
     const first = slides.find((s) => !s.answered);
