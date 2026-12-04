@@ -59,6 +59,44 @@ export default function WatchLecture({
   const [parseStatus, setParseStatus] = useState<string | null>(null);
   const [slidesState, setSlidesState] = useState<SlideData[]>(slides);
 
+  // When the server re-renders with fresh slides (e.g. after the
+  // questions were regenerated and router.refresh() ran), replace the
+  // local copy and reset the current slide's answer state. The video
+  // Blobs in the store are keyed by slide index, so they survive.
+
+  useEffect(() => {
+    setSlidesState(slides);
+
+    // Only reset the current position and answer state when the
+    // questions actually changed (regenerated), not on unrelated
+    // re-renders after grading an answer.
+
+    const questionIds = slides
+      .map((s) => s.question?.id ?? null)
+      .filter(Boolean)
+      .join(",");
+    const prevQuestionIds = slidesState
+      .map((s) => s.question?.id ?? null)
+      .filter(Boolean)
+      .join(",");
+
+    if (questionIds !== prevQuestionIds) {
+      const firstUnanswered = slides.find((s) => !s.answered);
+      setCurrentIdx(
+        firstUnanswered ? firstUnanswered.idx - 1 : Math.min(currentIdx, slides.length - 1)
+      );
+      setShowQuestion(false);
+      setAnswerAgain(false);
+      setAnswer("");
+      setAnswerSaved(false);
+      setGrade(null);
+      setGradeFailed(false);
+      setStaleQuestion(false);
+      setGradeErrorDetail(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slides]);
+
   // Report the initial file state (blobs may already be in the store
   // from the upload flow) and every later change to the parent.
 
