@@ -1,4 +1,5 @@
-import { notFound, redirect } from "next/navigation";
+import Link from "next/link";
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import LectureView, {
   type NoteData,
@@ -30,8 +31,38 @@ export default async function KuliahDetail({
     .maybeSingle();
 
   if (!lecture) {
-    notFound();
+    // Lectures belong to the anonymous session that uploaded them, so
+    // a missing lecture usually means the student switched browsers.
+
+    return (
+      <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col items-center justify-center gap-6 p-8 text-center">
+        <h1 className="text-3xl font-bold tracking-tight">
+          Lecture not found
+        </h1>
+        <p className="text-neutral-600 dark:text-neutral-400">
+          We could not find this lecture on this device. Lectures are
+          saved to the browser you uploaded them from. Open it in that
+          browser, or upload the PPTX again here.
+        </p>
+        <Link
+          href="/kuliah"
+          className="h-12 rounded-full bg-foreground px-8 text-lg font-medium text-background transition-colors hover:bg-neutral-700 dark:hover:bg-neutral-300"
+        >
+          Go to My lectures
+        </Link>
+      </main>
+    );
   }
+
+  // The student's nickname for the revision PDF title page.
+
+  const { data: profileRow } = await supabase
+    .from("profiles")
+    .select("nickname")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  const nickname = profileRow?.nickname?.trim() ?? "";
 
   // Load slides and questions in one query, and attempts separately.
   // Embedding attempts with an explicit column list breaks the whole
@@ -255,6 +286,7 @@ export default async function KuliahDetail({
           fileName: lecture.file_name ?? "",
           fileSize: lecture.file_size ?? 0,
         }}
+        nickname={nickname}
         slides={slidesList}
         notes={notes}
         deepLink={{

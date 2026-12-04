@@ -25,11 +25,13 @@ type LectureInfo = {
 
 export default function LectureView({
   lecture,
+  nickname,
   slides,
   notes,
   deepLink,
 }: {
   lecture: LectureInfo;
+  nickname: string;
   slides: SlideData[];
   notes: NoteData[];
   deepLink: { slide: number | null; t: number | null };
@@ -40,6 +42,7 @@ export default function LectureView({
     <>
       <WatchLecture
         lecture={lecture}
+        nickname={nickname}
         slides={slides}
         notes={notes}
         deepLink={deepLink}

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { parsePptx } from "@/lib/parse-pptx";
+import { downloadRevisionPdf } from "@/lib/revision-pdf";
 import { useLectureStore } from "@/lib/store";
 
 export type SlideData = {
@@ -58,12 +59,14 @@ function formatTime(seconds: number): string {
 
 export default function WatchLecture({
   lecture,
+  nickname,
   slides,
   notes,
   deepLink,
   onFileReadyChange,
 }: {
   lecture: LectureInfo;
+  nickname: string;
   slides: SlideData[];
   notes: NoteData[];
   deepLink: { slide: number | null; t: number | null };
@@ -163,6 +166,7 @@ export default function WatchLecture({
   const [noteText, setNoteText] = useState("");
   const [savingNote, setSavingNote] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   // Pending seek: applied as soon as the target slide's video element
   // exists (used by note clicks and the ?slide=&t= deep link).
@@ -381,6 +385,46 @@ export default function WatchLecture({
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       console.error("[watch] note delete failed:", detail);
+    }
+  }
+
+  async function handleDownloadRevision() {
+    setPdfBusy(true);
+    try {
+      await downloadRevisionPdf({
+        lecture: {
+          id: lecture.id,
+          title: lecture.title,
+          courseCode: lecture.courseCode,
+          nickname,
+        },
+        slides: slidesState.map((s) => ({
+          idx: s.idx,
+          text: s.text,
+          question: s.question
+            ? {
+                id: s.question.id,
+                prompt: s.question.prompt,
+                expectedPoints: s.question.expectedPoints,
+              }
+            : null,
+          answered: s.answered,
+          lastAttempt: s.lastAttempt,
+        })),
+        notes: notesState.map((n) => ({
+          slideIdx: n.slideIdx,
+          tSeconds: n.tSeconds,
+          text: n.text,
+          image: n.image,
+        })),
+      });
+    } catch (err) {
+      console.error(
+        "[watch] revision pdf failed:",
+        err instanceof Error ? err.message : err
+      );
+    } finally {
+      setPdfBusy(false);
     }
   }
 
@@ -711,7 +755,21 @@ export default function WatchLecture({
         )}
 
         <section className="flex flex-col gap-3">
-          <h2 className="text-lg font-semibold">My notes</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">My notes</h2>
+            <button
+              type="button"
+              onClick={handleDownloadRevision}
+              disabled={pdfBusy}
+              className={
+                allAnswered
+                  ? "h-11 rounded-full bg-foreground px-6 text-sm font-medium text-background shadow-sm transition-colors hover:bg-neutral-700 disabled:opacity-50 dark:hover:bg-neutral-300"
+                  : "h-11 rounded-full border border-black/[.08] px-6 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
+              }
+            >
+              {pdfBusy ? "Preparing PDF..." : "Download revision PDF"}
+            </button>
+          </div>
           {notesState.length === 0 ? (
             <p className="text-sm text-neutral-500 dark:text-neutral-400">
               No notes yet. Press Take note while watching.
