@@ -29,19 +29,28 @@ export default async function KuliahDetail({
     notFound();
   }
 
+  // Load slides and questions in one query, and attempts separately.
+  // Embedding attempts with an explicit column list breaks the whole
+  // query when the schema is ahead of the database (e.g. the explain
+  // column before its migration runs), so attempts use a separate
+  // query with a resilient column list.
+
   const { data: slides, error: slidesError } = await supabase
     .from("slides")
     .select(
-      "id, idx, text, has_video, skip_question, questions(id, prompt, expected_points, common_mistake, attempts(id))"
+      "id, idx, text, has_video, skip_question, questions(id, prompt, expected_points, common_mistake)"
     )
     .eq("lecture_id", lecture.id)
     .order("idx", { ascending: true });
+
+  const slidesRowCount = (slides ?? []).length;
 
   if (slidesError) {
     console.error(
       `[lecture] slides query failed for lecture ${lecture.id}:`,
       slidesError.code,
-      slidesError.message
+      slidesError.message,
+      `(returned ${slidesRowCount} rows)`
     );
   }
 
@@ -56,12 +65,91 @@ export default async function KuliahDetail({
       prompt: string | null;
       expected_points: unknown;
       common_mistake: string | null;
-      attempts: Array<{ id: string }> | null;
     }> | null;
   }>;
 
+  const questionIds = rawSlides
+    .flatMap((slide) => slide.questions ?? [])
+    .map((question) => question.id);
+
+  // Fetch this user's attempts for these questions in a separate query
+  // (not embedded in the slides query), so a schema mismatch on one
+  // column cannot break the whole page.
+
+  type AttemptRow = {
+    id: string;
+    question_id: string;
+    answer: string | null;
+    verdict: string | null;
+    feedback: string | null;
+    explain: string | null;
+    created_at: string;
+  };
+
+  const attemptsByQuestion = new Map<string, AttemptRow[]>();
+
+  if (questionIds.length > 0) {
+    const withExplain = await supabase
+      .from("attempts")
+      .select("id, question_id, answer, verdict, feedback, explain, created_at")
+      .in("question_id", questionIds)
+      .eq("user_id", user.id);
+
+    let attempts: AttemptRow[] | null = null;
+    let attemptsError: { code?: string; message: string } | null =
+      withExplain.error;
+
+    // If the explain column has not been migrated yet (SQLSTATE 42703),
+    // retry without it and show explanations as absent.
+
+    if (withExplain.error?.code === "42703") {
+      console.warn(
+        `[lecture] attempts.explain is missing (migration not run); retrying without it.`
+      );
+      const withoutExplain = await supabase
+        .from("attempts")
+        .select("id, question_id, answer, verdict, feedback, created_at")
+        .in("question_id", questionIds)
+        .eq("user_id", user.id);
+      attempts = (withoutExplain.data ?? []).map((row: Record<string, unknown>) => ({
+        ...(row as unknown as AttemptRow),
+        explain: null,
+      }));
+      attemptsError = withoutExplain.error;
+    } else {
+      attempts = withExplain.data as AttemptRow[] | null;
+    }
+
+    if (attemptsError) {
+      console.error(
+        `[lecture] attempts query failed for lecture ${lecture.id}:`,
+        attemptsError.code,
+        attemptsError.message,
+        `(${attempts?.length ?? 0} rows)`
+      );
+    }
+
+    for (const attempt of attempts ?? []) {
+      const list = attemptsByQuestion.get(attempt.question_id) ?? [];
+      list.push(attempt);
+      attemptsByQuestion.set(attempt.question_id, list);
+    }
+  }
+
   const slidesList: SlideData[] = rawSlides.map((slide) => {
     const question = slide.questions?.[0] ?? null;
+
+    // Sort by created_at descending so the newest attempt wins,
+    // regardless of the order the query returned.
+
+    const attempts = question
+      ? [...(attemptsByQuestion.get(question.id) ?? [])].sort(
+          (a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        )
+      : [];
+
+    const latestAttempt = attempts[0] ?? null;
 
     return {
       id: slide.id,
@@ -77,9 +165,35 @@ export default async function KuliahDetail({
             commonMistake: question.common_mistake ?? null,
           }
         : null,
-      answered: (question?.attempts?.length ?? 0) > 0,
+      answered: attempts.length > 0,
+      lastAttempt: latestAttempt
+        ? {
+            answer: latestAttempt.answer ?? "",
+            verdict:
+              latestAttempt.verdict === "correct" ||
+              latestAttempt.verdict === "partial" ||
+              latestAttempt.verdict === "incorrect"
+                ? latestAttempt.verdict
+                : null,
+            feedback: latestAttempt.feedback ?? "",
+            explain: latestAttempt.explain ?? null,
+          }
+        : null,
     };
   });
+
+  if (slidesError || slidesRowCount === 0) {
+    return (
+      <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-6 p-8 sm:p-12">
+        <h1 className="text-3xl font-bold tracking-tight">{lecture.title}</h1>
+        <p className="text-red-500">
+          {slidesError
+            ? `Could not load slides (${slidesError.code}): ${slidesError.message}`
+            : "This lecture has no slides."}
+        </p>
+      </main>
+    );
+  }
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-4xl flex-col gap-8 p-4 sm:p-8">

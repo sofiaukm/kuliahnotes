@@ -62,6 +62,11 @@ create table if not exists public.reviews (
 
 -- ================ Indexes ================
 
+-- The tutor's re-explanation is stored on the attempt so the watch page
+-- can show it again after a refresh. Safe to run again.
+
+alter table public.attempts add column if not exists explain text;
+
 create index if not exists lectures_user_id_idx on public.lectures (user_id);
 create index if not exists slides_lecture_id_idx on public.slides (lecture_id);
 create index if not exists questions_slide_id_idx on public.questions (slide_id);
@@ -69,6 +74,12 @@ create index if not exists attempts_question_id_idx on public.attempts (question
 create index if not exists attempts_user_id_idx on public.attempts (user_id);
 create index if not exists reviews_question_id_idx on public.reviews (question_id);
 create index if not exists reviews_user_id_idx on public.reviews (user_id);
+
+-- One review row per user, question and spaced-repetition step, so the
+-- grade route can upsert (onConflict question_id, user_id, step).
+
+create unique index if not exists reviews_user_question_step_key
+  on public.reviews (question_id, user_id, step);
 
 -- ================ Row Level Security ================
 

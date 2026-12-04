@@ -1,8 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { parsePptx } from "@/lib/parse-pptx";
 import { useLectureStore } from "@/lib/store";
 
@@ -19,6 +17,12 @@ export type SlideData = {
     commonMistake: string | null;
   } | null;
   answered: boolean;
+  lastAttempt: {
+    answer: string;
+    verdict: "correct" | "partial" | "incorrect" | null;
+    feedback: string;
+    explain: string | null;
+  } | null;
 };
 
 type LectureInfo = {
@@ -29,6 +33,13 @@ type LectureInfo = {
   fileSize: number;
 };
 
+type Grade = {
+  verdict: "correct" | "partial" | "incorrect";
+  feedback: string;
+  missing: string[];
+  explain: string | null;
+};
+
 export default function WatchLecture({
   lecture,
   slides,
@@ -36,7 +47,6 @@ export default function WatchLecture({
   lecture: LectureInfo;
   slides: SlideData[];
 }) {
-  const router = useRouter();
   const storedSlides = useLectureStore((s) => s.lectures[lecture.id]);
   const setLecture = useLectureStore((s) => s.setLecture);
 
@@ -52,10 +62,16 @@ export default function WatchLecture({
     return first ? first.idx - 1 : Math.min(0, slides.length - 1);
   });
   const [showQuestion, setShowQuestion] = useState(false);
+  const [answerAgain, setAnswerAgain] = useState(false);
   const [answer, setAnswer] = useState("");
   const [savingAnswer, setSavingAnswer] = useState(false);
   const [answerSaved, setAnswerSaved] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [gradeFailed, setGradeFailed] = useState(false);
+  const [gradeErrorDetail, setGradeErrorDetail] = useState<string | null>(
+    null
+  );
+  const [staleQuestion, setStaleQuestion] = useState(false);
+  const [grade, setGrade] = useState<Grade | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -78,22 +94,24 @@ export default function WatchLecture({
     return () => URL.revokeObjectURL(url);
   }, [currentBlob]);
 
-  const allDone = slidesState.every(
-    (s) => s.answered || s.skipQuestion || (!s.question && !s.hasVideo)
-  );
+  const questionsTotal = slidesState.filter((s) => s.question).length;
+  const questionsAnswered = slidesState.filter(
+    (s) => s.question && s.answered
+  ).length;
+  const allAnswered = questionsTotal > 0 && questionsAnswered === questionsTotal;
 
-  const goToNextSlide = useCallback(
-    (idx: number) => {
-      const next = slidesState[idx + 1];
-      if (!next) return;
-      setCurrentIdx(idx + 1);
-      setShowQuestion(false);
-      setAnswer("");
-      setAnswerSaved(false);
-      setSaveError(null);
-    },
-    [slidesState]
-  );
+  function goToSlide(index: number) {
+    if (index < 0 || index >= slidesState.length) return;
+    setCurrentIdx(index);
+    setShowQuestion(false);
+    setAnswerAgain(false);
+    setAnswer("");
+    setAnswerSaved(false);
+    setGrade(null);
+    setGradeFailed(false);
+    setStaleQuestion(false);
+    setGradeErrorDetail(null);
+  }
 
   // When a slide becomes current (or its object URL changes), start
   // playback from the beginning; autoplay may be blocked by the browser,
@@ -118,7 +136,7 @@ export default function WatchLecture({
       return;
     }
 
-    goToNextSlide(currentSlide.idx - 1);
+    goToSlide(Math.min(currentSlide.idx, slidesState.length - 1));
   }
 
   async function handleFileSelected() {
@@ -163,37 +181,68 @@ export default function WatchLecture({
   async function handleSubmitAnswer() {
     if (!currentSlide?.question) return;
 
-    const supabase = createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      router.replace("/mula");
-      return;
-    }
-
     setSavingAnswer(true);
-    setSaveError(null);
+    setGradeFailed(false);
+    setStaleQuestion(false);
+    setGradeErrorDetail(null);
+    setGrade(null);
     try {
-      const { error: insertError } = await supabase.from("attempts").insert({
-        question_id: currentSlide.question.id,
-        user_id: user.id,
-        answer: answer.trim(),
+      const response = await fetch("/api/grade", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          questionId: currentSlide.question.id,
+          answer: answer.trim(),
+          isReview: currentSlide.answered,
+        }),
       });
 
-      if (insertError) throw insertError;
+      const text = await response.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error(text || `HTTP ${response.status}`);
+      }
 
+      if (!response.ok) {
+        const message =
+          typeof parsed === "object" && parsed !== null && "error" in parsed
+            ? String((parsed as { error: unknown }).error)
+            : `HTTP ${response.status}`;
+        // 404 means the page holds a question that no longer exists
+        // (e.g. questions were regenerated); reloading fetches fresh ids.
+        if (response.status === 404) {
+          setStaleQuestion(true);
+        }
+        throw new Error(message);
+      }
+
+      const result = parsed as Grade;
+
+      setGrade(result);
       setSlidesState((prev) =>
         prev.map((s) =>
-          s.id === currentSlide.id ? { ...s, answered: true } : s
+          s.id === currentSlide.id
+            ? {
+                ...s,
+                answered: true,
+                lastAttempt: {
+                  answer: answer.trim(),
+                  verdict: result.verdict,
+                  feedback: result.feedback,
+                  explain: result.explain,
+                },
+              }
+            : s
         )
       );
       setAnswerSaved(true);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
-      console.error("[watch] answer save failed:", detail);
-      setSaveError("Could not save your answer. Please try again.");
+      console.error("[watch] grading failed:", detail);
+      setGradeErrorDetail(detail);
+      setGradeFailed(true);
     } finally {
       setSavingAnswer(false);
     }
@@ -247,14 +296,25 @@ export default function WatchLecture({
     );
   }
 
+  // Show the result card after a fresh grading, or when visiting a slide
+  // that was already answered (previous attempt), unless the student
+  // chose to answer again.
+
+  const showResultCard =
+    (answerSaved && grade !== null) ||
+    (currentSlide?.answered && !answerAgain && currentSlide.lastAttempt);
   return (
     <div className="flex flex-col gap-6 lg:flex-row">
       <div className="flex min-w-0 flex-1 flex-col gap-4">
-        {allDone && (
-          <p className="rounded-2xl border border-black/[.08] p-4 text-center font-medium dark:border-white/[.145]">
-            Lecture complete
-          </p>
-        )}
+        <p className="text-sm text-neutral-500 dark:text-neutral-400">
+          {allAnswered ? (
+            <span className="font-medium text-neutral-700 dark:text-neutral-300">
+              Lecture complete
+            </span>
+          ) : (
+            `${questionsAnswered} of ${questionsTotal} questions answered`
+          )}
+        </p>
 
         {videoUrl ? (
           <video
@@ -272,14 +332,29 @@ export default function WatchLecture({
           </div>
         )}
 
-        <div className="flex items-center justify-between">
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            Slide {currentSlide?.idx} of {slidesState.length}
-          </p>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={() => goToSlide(currentIdx - 1)}
+              disabled={currentIdx === 0}
+              className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
+            >
+              Previous slide
+            </button>
+            <button
+              type="button"
+              onClick={() => goToSlide(currentIdx + 1)}
+              disabled={currentIdx === slidesState.length - 1}
+              className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
+            >
+              Next slide
+            </button>
+          </div>
           <button
             type="button"
             onClick={handleReplay}
-            disabled={!currentBlob}
+            disabled={!videoUrl}
             className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
           >
             Replay this slide
@@ -298,8 +373,9 @@ export default function WatchLecture({
                 value={answer}
                 onChange={(e) => setAnswer(e.target.value)}
                 rows={4}
+                disabled={savingAnswer}
                 placeholder="Explain in your own words (English, Malay or mixed is fine)"
-                className="w-full rounded-2xl border border-black/[.08] bg-transparent p-4 text-sm outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-400 dark:border-white/[.145] dark:focus:border-neutral-400"
+                className="w-full rounded-2xl border border-black/[.08] bg-transparent p-4 text-sm outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-400 disabled:opacity-50 dark:border-white/[.145] dark:focus:border-neutral-400"
               />
               <button
                 type="button"
@@ -307,34 +383,131 @@ export default function WatchLecture({
                 disabled={savingAnswer || !answer.trim()}
                 className="h-11 self-start rounded-full bg-foreground px-6 text-sm font-medium text-background transition-colors hover:bg-neutral-700 disabled:opacity-50 dark:hover:bg-neutral-300"
               >
-                {savingAnswer ? "Saving..." : "Submit"}
+                {savingAnswer ? "Checking your answer..." : "Submit"}
               </button>
-              {saveError && (
-                <p role="alert" className="text-sm text-red-500">
-                  {saveError}
-                </p>
+              {gradeFailed && (
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-3">
+                    <p role="alert" className="text-sm text-red-500">
+                      {staleQuestion
+                        ? "This question has changed. Reload the page to get the new question."
+                        : "AI is busy, please try again"}
+                    </p>
+                    {staleQuestion ? (
+                      <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
+                      >
+                        Reload
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleSubmitAnswer}
+                        className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
+                      >
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                  {gradeErrorDetail && (
+                    <p className="text-xs text-neutral-400">
+                      {gradeErrorDetail}
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           </div>
         )}
 
-        {answerSaved && (
-          <div className="flex flex-col gap-3 rounded-2xl border border-black/[.08] p-5 dark:border-white/[.145]">
-            <p className="font-medium">Answer saved</p>
-            <button
-              type="button"
-              onClick={() => goToNextSlide(currentSlide.idx - 1)}
-              className="h-11 self-start rounded-full bg-foreground px-6 text-sm font-medium text-background transition-colors hover:bg-neutral-700 dark:hover:bg-neutral-300"
-            >
-              Next slide
-            </button>
-          </div>
-        )}
+        {showResultCard && currentSlide?.question && (
+          <div className="flex flex-col gap-4 rounded-2xl border border-black/[.08] p-5 dark:border-white/[.145]">
+            <p className="font-medium">{currentSlide.question.prompt}</p>
 
-        {!showQuestion && !answerSaved && currentSlide?.skipQuestion && (
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">
-            Skipped slide: no question for this slide.
-          </p>
+            <p className="text-sm">
+              <span className="text-neutral-500 dark:text-neutral-400">
+                Your answer:{" "}
+              </span>
+              {currentSlide.lastAttempt?.answer}
+            </p>
+
+            {(() => {
+              const shown =
+                grade ??
+                (currentSlide.lastAttempt?.verdict
+                  ? {
+                      verdict: currentSlide.lastAttempt.verdict,
+                      feedback: currentSlide.lastAttempt.feedback,
+                      explain: currentSlide.lastAttempt.explain,
+                    }
+                  : null);
+              if (!shown) return null;
+              return (
+                <>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        shown.verdict === "correct"
+                          ? "bg-green-100 text-green-700"
+                          : shown.verdict === "partial"
+                            ? "bg-yellow-100 text-yellow-700"
+                            : "bg-red-100 text-red-700"
+                      }`}
+                    >
+                      {shown.verdict === "correct"
+                        ? "Correct"
+                        : shown.verdict === "partial"
+                          ? "Partial"
+                          : "Incorrect"}
+                    </span>
+                  </div>
+
+                  {shown.feedback && (
+                    <p className="text-sm">{shown.feedback}</p>
+                  )}
+
+                  {shown.explain && (
+                    <p className="rounded-xl bg-neutral-50 p-4 text-sm text-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
+                      {shown.explain}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setAnswerAgain(true);
+                  setShowQuestion(true);
+                  setAnswer("");
+                  setGrade(null);
+                  setAnswerSaved(false);
+                }}
+                className="text-sm font-medium underline underline-offset-4"
+              >
+                Answer again
+              </button>
+              <button
+                type="button"
+                onClick={handleReplay}
+                className="h-11 rounded-full border border-black/[.08] px-6 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
+              >
+                Replay this slide
+              </button>
+              <button
+                type="button"
+                onClick={() => goToSlide(currentIdx + 1)}
+                disabled={currentIdx === slidesState.length - 1}
+                className="h-11 rounded-full bg-foreground px-6 text-sm font-medium text-background transition-colors hover:bg-neutral-700 disabled:opacity-50 dark:hover:bg-neutral-300"
+              >
+                Next slide
+              </button>
+            </div>
+          </div>
         )}
       </div>
 
@@ -346,19 +519,22 @@ export default function WatchLecture({
               ? "✓"
               : slide.skipQuestion || !slide.question
                 ? "–"
-                : "";
+                : "○";
 
             return (
-              <li
-                key={slide.id}
-                className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm ${
-                  isCurrent
-                    ? "bg-foreground text-background"
-                    : "text-neutral-600 dark:text-neutral-400"
-                }`}
-              >
-                <span className="w-4 text-center">{icon}</span>
-                <span>Slide {slide.idx}</span>
+              <li key={slide.id}>
+                <button
+                  type="button"
+                  onClick={() => goToSlide(i)}
+                  className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm transition-colors ${
+                    isCurrent
+                      ? "bg-foreground text-background"
+                      : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
+                  }`}
+                >
+                  <span className="w-4 text-center">{icon}</span>
+                  <span>Slide {slide.idx}</span>
+                </button>
               </li>
             );
           })}
