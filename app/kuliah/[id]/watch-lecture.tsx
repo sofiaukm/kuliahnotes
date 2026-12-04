@@ -211,6 +211,19 @@ export default function WatchLecture({
   const [noteError, setNoteError] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
 
+  // Ask-about-this-slide state.
+
+  const [askInput, setAskInput] = useState("");
+  const [asking, setAsking] = useState(false);
+  const [askResult, setAskResult] = useState<{
+    question: string;
+    answer: string;
+  } | null>(null);
+  const [askError, setAskError] = useState<string | null>(null);
+  const [askErrorDetail, setAskErrorDetail] = useState<string | null>(null);
+  const [askSavedNote, setAskSavedNote] = useState(false);
+  const [askSaveError, setAskSaveError] = useState<string | null>(null);
+
   // Pending seek: applied as soon as the target slide's video element
   // exists (used by note clicks and the ?slide=&t= deep link).
 
@@ -252,6 +265,12 @@ export default function WatchLecture({
     setGradeFailed(false);
     setStaleQuestion(false);
     setGradeErrorDetail(null);
+    setAskInput("");
+    setAskResult(null);
+    setAskError(null);
+    setAskErrorDetail(null);
+    setAskSavedNote(false);
+    setAskSaveError(null);
   }
 
   // When a slide becomes current (or its object URL changes), start
@@ -431,8 +450,102 @@ export default function WatchLecture({
     }
   }
 
-  async function handleDownloadRevision() {
-    setPdfBusy(true);
+  // Ask about this slide: never pauses the video or touches the
+  // question flow, so the student can ask while watching.
+
+  async function handleAsk() {
+    if (!currentSlide || !askInput.trim()) return;
+
+    setAsking(true);
+    setAskError(null);
+    setAskErrorDetail(null);
+    setAskResult(null);
+    setAskSavedNote(false);
+    setAskSaveError(null);
+    try {
+      const response = await fetch("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slideId: currentSlide.id,
+          question: askInput.trim(),
+        }),
+      });
+
+      const text = await response.text();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error(text || `HTTP ${response.status}`);
+      }
+
+      if (!response.ok) {
+        const message =
+          typeof parsed === "object" && parsed !== null && "error" in parsed
+            ? String((parsed as { error: unknown }).error)
+            : `HTTP ${response.status}`;
+        throw new Error(message);
+      }
+
+      const result = parsed as { answer: string };
+      setAskResult({ question: askInput.trim(), answer: result.answer });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error("[watch] ask failed:", detail);
+      setAskError("AI is busy, please try again");
+      setAskErrorDetail(detail);
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  async function handleSaveAskToNotes() {
+    if (!currentSlide || !askResult) return;
+
+    const video = videoRef.current;
+    const tSeconds = videoUrl && video ? Math.floor(video.currentTime) : 0;
+    const noteText = `Q: ${askResult.question} A: ${askResult.answer}`;
+
+    const supabase = createClient();
+    setAskSaveError(null);
+    try {
+      const { data: saved, error: insertError } = await supabase
+        .from("notes")
+        .insert({
+          lecture_id: lecture.id,
+          slide_id: currentSlide.id,
+          t_seconds: tSeconds,
+          text: noteText,
+          image: null,
+        })
+        .select("id")
+        .single();
+
+      if (insertError) throw insertError;
+
+      setNotesState((prev) =>
+        [
+          ...prev,
+          {
+            id: saved.id,
+            slideId: currentSlide.id,
+            slideIdx: currentSlide.idx,
+            tSeconds,
+            text: noteText,
+            image: null,
+          },
+        ].sort((a, b) => a.slideIdx - b.slideIdx || a.tSeconds - b.tSeconds)
+      );
+      setAskSavedNote(true);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      console.error("[watch] save ask to notes failed:", detail);
+      setAskSaveError("Could not save the note. Please try again.");
+    }
+  }
+
+  async function handleDownloadRevision() {    setPdfBusy(true);
     try {
       await downloadRevisionPdf({
         lecture: {
@@ -774,6 +887,81 @@ export default function WatchLecture({
             </button>
           </div>
         )}
+
+        {/* Ask about this slide */}
+
+        <div className="flex flex-col gap-3 rounded-2xl border border-black/[.08] p-5 dark:border-white/[.145]">
+          <div className="flex gap-3">
+            <input
+              type="text"
+              value={askInput}
+              onChange={(e) => setAskInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && askInput.trim()) {
+                  e.preventDefault();
+                  handleAsk();
+                }
+              }}
+              disabled={asking}
+              placeholder="Ask anything about this slide..."
+              className="h-11 min-w-0 flex-1 rounded-full border border-black/[.08] bg-transparent px-5 text-sm outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-400 disabled:opacity-50 dark:border-white/[.145] dark:focus:border-neutral-400"
+            />
+            <button
+              type="button"
+              onClick={handleAsk}
+              disabled={asking || !askInput.trim()}
+              className="h-11 shrink-0 rounded-full bg-foreground px-6 text-sm font-medium text-background transition-colors hover:bg-neutral-700 disabled:opacity-50 dark:hover:bg-neutral-300"
+            >
+              {asking ? "Thinking..." : "Ask"}
+            </button>
+          </div>
+
+          {asking && (
+            <p className="text-sm text-neutral-500 dark:text-neutral-400">
+              Thinking...
+            </p>
+          )}
+
+          {askError && (
+            <div className="flex flex-col gap-1">
+              <p role="alert" className="text-sm text-red-500">
+                {askError}
+              </p>
+              {askErrorDetail && (
+                <p className="text-xs text-neutral-400">{askErrorDetail}</p>
+              )}
+            </div>
+          )}
+
+          {askResult && !asking && (
+            <div className="flex flex-col gap-3">
+              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+                Based on slide {currentSlide?.idx}
+              </p>
+              <p className="text-sm">{askResult.answer}</p>
+              {askSavedNote ? (
+                <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                  Saved to my notes.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    onClick={handleSaveAskToNotes}
+                    className="self-start text-sm text-neutral-500 underline underline-offset-4 transition-colors hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                  >
+                    Save to my notes
+                  </button>
+                  {askSaveError && (
+                    <p role="alert" className="text-sm text-red-500">
+                      {askSaveError}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         {noteBox && (
           <div className="flex flex-col gap-4 rounded-2xl border border-black/[.08] p-5 dark:border-white/[.145]">
