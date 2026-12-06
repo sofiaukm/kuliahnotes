@@ -217,7 +217,8 @@ export default function WatchLecture({
   const [asking, setAsking] = useState(false);
   const [askResult, setAskResult] = useState<{
     question: string;
-    answer: string;
+    fromSlide: string;
+    general: string;
   } | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
   const [askErrorDetail, setAskErrorDetail] = useState<string | null>(null);
@@ -488,8 +489,12 @@ export default function WatchLecture({
         throw new Error(message);
       }
 
-      const result = parsed as { answer: string };
-      setAskResult({ question: askInput.trim(), answer: result.answer });
+      const result = parsed as { fromSlide: string; general: string };
+      setAskResult({
+        question: askInput.trim(),
+        fromSlide: result.fromSlide ?? "",
+        general: result.general ?? "",
+      });
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       console.error("[watch] ask failed:", detail);
@@ -505,7 +510,18 @@ export default function WatchLecture({
 
     const video = videoRef.current;
     const tSeconds = videoUrl && video ? Math.floor(video.currentTime) : 0;
-    const noteText = `Q: ${askResult.question} A: ${askResult.answer}`;
+
+    // Both parts are saved: the slide-grounded answer and, when
+    // present, the general explanation.
+
+    const parts: string[] = [`Q: ${askResult.question}`];
+    if (askResult.fromSlide) {
+      parts.push(`A: ${askResult.fromSlide}`);
+    }
+    if (askResult.general) {
+      parts.push(`General: ${askResult.general}`);
+    }
+    const noteText = parts.join(" ");
 
     const supabase = createClient();
     setAskSaveError(null);
@@ -935,10 +951,24 @@ export default function WatchLecture({
 
           {askResult && !asking && (
             <div className="flex flex-col gap-3">
-              <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                Based on slide {currentSlide?.idx}
-              </p>
-              <p className="text-sm">{askResult.answer}</p>
+              {askResult.fromSlide && (
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
+                    From slide {currentSlide?.idx}
+                  </p>
+                  <p className="text-sm">{askResult.fromSlide}</p>
+                </div>
+              )}
+              {askResult.general && (
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm font-medium text-neutral-400 dark:text-neutral-500">
+                    Not from your slides (general explanation)
+                  </p>
+                  <p className="text-sm text-neutral-500 dark:text-neutral-400">
+                    {askResult.general}
+                  </p>
+                </div>
+              )}
               {askSavedNote ? (
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
                   Saved to my notes.

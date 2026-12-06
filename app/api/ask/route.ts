@@ -11,7 +11,7 @@ function checkIlmuEnv(): string | null {
 }
 
 const SYSTEM_PROMPT =
-  "You are a friendly tutor. Answer the student's question in at most 4 short sentences of simple English, using only the given slide text and, for context, the previous slide's text. The student may ask in English, Malay or a mix. If the slide text does not cover the question, say honestly that the slide does not cover it and suggest what to look for. Return JSON only: {\"answer\": \"...\"}";
+  "You are a friendly tutor. The student may ask in English, Malay or a mix. Answer using two parts. from_slide: what this slide and, for context, the previous slide say about the question, in at most 3 short sentences of simple English, or an empty string if the slides do not cover it. general: if the slides do not fully answer the question, a short general explanation in at most 3 sentences of simple English, or an empty string if from_slide already fully answers it. Return JSON only: {\"from_slide\": \"...\", \"general\": \"...\"}";
 
 export async function POST(request: Request) {
   const missingEnv = checkIlmuEnv();
@@ -84,7 +84,8 @@ export async function POST(request: Request) {
     .limit(1)
     .maybeSingle();
 
-  let answer: string;
+  let fromSlide: string;
+  let general: string;
   try {
     const result = await chatJSON(
       SYSTEM_PROMPT,
@@ -95,10 +96,14 @@ export async function POST(request: Request) {
       ].join("\n\n")
     );
 
-    if (typeof result.answer !== "string" || !result.answer.trim()) {
-      throw new Error("Reply missing answer.");
+    fromSlide =
+      typeof result.from_slide === "string" ? result.from_slide.trim() : "";
+    general =
+      typeof result.general === "string" ? result.general.trim() : "";
+
+    if (!fromSlide && !general) {
+      throw new Error("Reply missing both parts.");
     }
-    answer = result.answer.trim();
   } catch (err) {
     console.error(
       `[ask] ILMU failed for slide ${slideId}:`,
@@ -110,5 +115,5 @@ export async function POST(request: Request) {
     );
   }
 
-  return NextResponse.json({ answer });
+  return NextResponse.json({ fromSlide, general });
 }
