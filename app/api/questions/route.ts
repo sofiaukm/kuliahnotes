@@ -14,8 +14,11 @@ function checkIlmuEnv(): string | null {
 const SYSTEM_PROMPT =
   'You are a tutor asking a university student in Malaysia one question after they watch one lecture slide. Write ONE short question (maximum 25 words) about the main concept of THIS SLIDE ONLY. The previous slide\'s text is only context; never ask about the previous slide. The question must ask the student to explain in their own words, about one thing only. No yes/no questions and no pure definition recall. Only ask about ideas that are written in this slide\'s text. Never ask about anything that is not in the slide text. Use simple, natural English. If this slide is only the lecture title, a list of topics, an agenda, or has nothing to teach, return {"skip": true}. Otherwise return JSON only: {"skip": false, "question": "...", "expected_points": ["2 to 4 key points a good answer should include"], "common_mistake": "one common misconception"}';
 
-// Fixed skip rule: slide 1 is the title slide, and early slides whose
-// first characters look like a topic list / agenda have nothing to test.
+// Fixed skip rule: the first slide (in presentation order) is skipped
+// only when it is a short title slide, and early slides whose first
+// characters look like a topic list / agenda have nothing to test.
+// Lecturers split lectures into parts, so a later part's first slide
+// can be real content - a long first slide gets a question.
 
 const SKIP_PREFIXES = [
   "topics covered",
@@ -25,18 +28,25 @@ const SKIP_PREFIXES = [
   "learning outcomes",
 ];
 
-function isFixedSkipSlide(idx: number, text: string | null): boolean {
-  if (idx === 1) return true;
+const TITLE_SLIDE_MAX_WORDS = 15;
 
-  // Normalise: NBSP and any whitespace run become one plain space,
-  // so "Topics\u00A0covered" or double spaces still match.
-
-  const normalized = (text ?? "")
+function normaliseSlideText(text: string | null): string {
+  return (text ?? "")
     .replace(/\u00A0/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
 
-  const head = normalized.slice(0, 40).toLowerCase();
+function isFixedSkipSlide(idx: number, text: string | null): boolean {
+  // The first slide is skipped only when it is a title slide: at most
+  // 15 words after normalising whitespace.
+
+  if (idx === 1) {
+    const words = normaliseSlideText(text).split(" ").filter(Boolean);
+    return words.length <= TITLE_SLIDE_MAX_WORDS;
+  }
+
+  const head = normaliseSlideText(text).slice(0, 40).toLowerCase();
 
   return SKIP_PREFIXES.some(
     (prefix) => head.includes(prefix)
