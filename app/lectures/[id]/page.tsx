@@ -6,7 +6,7 @@ import LectureView, {
   type SlideData,
 } from "./lecture-view";
 
-export default async function KuliahDetail({
+export default async function LectureDetail({
   params,
   searchParams,
 }: {
@@ -20,7 +20,7 @@ export default async function KuliahDetail({
   } = await supabase.auth.getUser();
 
   if (!user) {
-    redirect("/mula");
+    redirect("/start");
   }
 
   const { data: lecture } = await supabase
@@ -45,7 +45,7 @@ export default async function KuliahDetail({
           browser, or upload the PPTX again here.
         </p>
         <Link
-          href="/kuliah"
+          href="/lectures"
           className="h-12 rounded-full bg-foreground px-8 text-lg font-medium text-background transition-colors hover:bg-neutral-700 dark:hover:bg-neutral-300"
         >
           Go to My lectures
@@ -261,7 +261,7 @@ export default async function KuliahDetail({
     }))
     .sort((a, b) => a.slideIdx - b.slideIdx || a.tSeconds - b.tSeconds);
 
-  // Deep link: /kuliah/[id]?slide=4&t=72 opens that slide at that time
+  // Deep link: /lectures/[id]?slide=4&t=72 opens that slide at that time
   // once the PPTX file has been selected.
 
   const deepLinkSlide = Number.parseInt(searchParams.slide ?? "", 10);

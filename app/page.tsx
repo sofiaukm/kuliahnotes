@@ -12,7 +12,7 @@ export default function Home() {
         </p>
       </div>
       <Link
-        href="/mula"
+        href="/start"
         className="rounded-full bg-foreground px-8 py-3 text-lg font-medium text-background transition-colors hover:bg-neutral-700 dark:hover:bg-neutral-300"
       >
         Start

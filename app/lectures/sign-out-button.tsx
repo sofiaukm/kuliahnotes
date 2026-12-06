@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
-export default function KeluarButton() {
+export default function SignOutButton() {
   const router = useRouter();
 
   async function handleSignOut() {

@@ -348,7 +348,7 @@ export async function downloadRevisionPdf(input: {
     // link to localhost and production PDFs to production.
     const origin =
       typeof window !== "undefined" ? window.location.origin : "";
-    const url = `${origin}/kuliah/${lecture.id}?slide=${note.slideIdx}&t=${note.tSeconds}`;
+    const url = `${origin}/lectures/${lecture.id}?slide=${note.slideIdx}&t=${note.tSeconds}`;
     link(timeLabel, url);
 
     if (note.text) {

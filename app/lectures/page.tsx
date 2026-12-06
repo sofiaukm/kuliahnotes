@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import KeluarButton from "./keluar-button";
+import SignOutButton from "./sign-out-button";
 
-export default async function Kuliah() {
+export default async function Lectures() {
   const supabase = await createClient();
 
   const {
@@ -11,7 +11,7 @@ export default async function Kuliah() {
   } = await supabase.auth.getUser();
 
   if (!user) {
-    redirect("/mula");
+    redirect("/start");
   }
 
   const { data: profileRow } = await supabase
@@ -22,7 +22,7 @@ export default async function Kuliah() {
 
   const nickname = profileRow?.nickname?.trim();
   if (!nickname) {
-    redirect("/mula");
+    redirect("/start");
   }
 
   const { data: lectures } = await supabase
@@ -35,14 +35,14 @@ export default async function Kuliah() {
     <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-10 p-8 sm:p-12">
       <header className="flex items-center justify-between">
         <h1 className="text-3xl font-bold tracking-tight">Hi, {nickname}</h1>
-        <KeluarButton />
+        <SignOutButton />
       </header>
 
       <section className="flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <h2 className="text-xl font-semibold">My lectures</h2>
           <Link
-            href="/kuliah/baru"
+            href="/lectures/new"
             className="rounded-full bg-foreground px-5 py-2 text-sm font-medium text-background transition-colors hover:bg-neutral-700 dark:hover:bg-neutral-300"
           >
             Add lecture
@@ -54,7 +54,7 @@ export default async function Kuliah() {
             {lectures.map((lecture) => (
               <li key={lecture.id}>
                 <Link
-                  href={`/kuliah/${lecture.id}`}
+                  href={`/lectures/${lecture.id}`}
                   className="block rounded-2xl border border-black/[.08] p-6 transition-colors hover:bg-neutral-50 dark:border-white/[.145] dark:hover:bg-neutral-900"
                 >
                   <p className="text-lg font-semibold">

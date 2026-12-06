@@ -13,7 +13,7 @@ function logToServer(payload: unknown) {
   }).catch(() => {});
 }
 
-export default function Mula() {
+export default function Start() {
   const router = useRouter();
   const [nickname, setNickname] = useState("");
   const [checking, setChecking] = useState(true);
@@ -40,7 +40,7 @@ export default function Mula() {
         }
 
         if (!profileError && data?.nickname?.trim()) {
-          router.replace("/kuliah");
+          router.replace("/lectures");
           return;
         }
       }
@@ -86,7 +86,7 @@ export default function Mula() {
         return;
       }
 
-      router.replace("/kuliah");
+      router.replace("/lectures");
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       console.error("[start]", detail);

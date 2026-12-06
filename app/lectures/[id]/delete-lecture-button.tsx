@@ -31,7 +31,7 @@ export default function DeleteLectureButton({
 
       await deleteLectureVideos(lectureId);
 
-      router.replace("/kuliah");
+      router.replace("/lectures");
       router.refresh();
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);

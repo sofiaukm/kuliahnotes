@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { parsePptx } from "@/lib/parse-pptx";
 import { useLectureStore } from "@/lib/store";
 
-export default function KuliahBaru() {
+export default function NewLecture() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const setLecture = useLectureStore((s) => s.setLecture);
@@ -47,7 +47,7 @@ export default function KuliahBaru() {
       } = await supabase.auth.getUser();
 
       if (!user) {
-        router.replace("/mula");
+        router.replace("/start");
         return;
       }
 
@@ -110,7 +110,7 @@ export default function KuliahBaru() {
         console.error("[questions]", detail);
       }
 
-      router.replace(`/kuliah/${lectureId}`);
+      router.replace(`/lectures/${lectureId}`);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       console.error("[upload]", detail);
