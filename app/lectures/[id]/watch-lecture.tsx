@@ -217,9 +217,7 @@ export default function WatchLecture({
   const [asking, setAsking] = useState(false);
   const [askResult, setAskResult] = useState<{
     question: string;
-    fromSlides: string;
-    slides: number[];
-    general: string;
+    answer: string;
   } | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
   const [askErrorDetail, setAskErrorDetail] = useState<string | null>(null);
@@ -490,16 +488,10 @@ export default function WatchLecture({
         throw new Error(message);
       }
 
-      const result = parsed as {
-        fromSlides: string;
-        slides: number[];
-        general: string;
-      };
+      const result = parsed as { answer: string };
       setAskResult({
         question: askInput.trim(),
-        fromSlides: result.fromSlides ?? "",
-        slides: Array.isArray(result.slides) ? result.slides : [],
-        general: result.general ?? "",
+        answer: result.answer ?? "",
       });
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
@@ -516,22 +508,7 @@ export default function WatchLecture({
 
     const video = videoRef.current;
     const tSeconds = videoUrl && video ? Math.floor(video.currentTime) : 0;
-
-    // Both parts are saved: the slide-grounded answer and, when
-    // present, the general explanation.
-
-    const parts: string[] = [`Q: ${askResult.question}`];
-    if (askResult.fromSlides) {
-      const refs =
-        askResult.slides.length > 0
-          ? ` (slide ${askResult.slides.join(", ")})`
-          : "";
-      parts.push(`A: ${askResult.fromSlides}${refs}`);
-    }
-    if (askResult.general) {
-      parts.push(`General: ${askResult.general}`);
-    }
-    const noteText = parts.join(" ");
+    const noteText = `Q: ${askResult.question} A: ${askResult.answer}`;
 
     const supabase = createClient();
     setAskSaveError(null);
@@ -961,53 +938,11 @@ export default function WatchLecture({
 
           {askResult && !asking && (
             <div className="flex flex-col gap-3">
-              {askResult.fromSlides && (
-                <div className="flex flex-col gap-1">
-                  <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                    {askResult.slides.length === 0 ? (
-                      "From your slides"
-                    ) : askResult.slides.length === 1 ? (
-                      <>
-                        From slide{" "}
-                        <button
-                          type="button"
-                          onClick={() => goToSlide(askResult.slides[0] - 1)}
-                          className="underline underline-offset-2"
-                        >
-                          {askResult.slides[0]}
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        From slides{" "}
-                        {askResult.slides.map((slideNum, i) => (
-                          <span key={slideNum}>
-                            {i > 0 && (i === askResult.slides.length - 1 ? " and " : ", ")}
-                            <button
-                              type="button"
-                              onClick={() => goToSlide(slideNum - 1)}
-                              className="underline underline-offset-2"
-                            >
-                              {slideNum}
-                            </button>
-                          </span>
-                        ))}
-                      </>
-                    )}
-                  </p>
-                  <p className="text-sm">{askResult.fromSlides}</p>
-                </div>
-              )}
-              {askResult.general && (
-                <div className="flex flex-col gap-1">
-                  <p className="text-sm font-medium text-neutral-400 dark:text-neutral-500">
-                    Not from your slides (general explanation)
-                  </p>
-                  <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                    {askResult.general}
-                  </p>
-                </div>
-              )}
+              <p className="text-sm">{askResult.answer}</p>
+              <p className="text-xs text-neutral-400 dark:text-neutral-500">
+                AI answer based on your lecture slides and general
+                knowledge. Double-check with your lecturer.
+              </p>
               {askSavedNote ? (
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
                   Saved to my notes.
