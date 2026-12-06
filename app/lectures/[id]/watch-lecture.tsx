@@ -217,7 +217,8 @@ export default function WatchLecture({
   const [asking, setAsking] = useState(false);
   const [askResult, setAskResult] = useState<{
     question: string;
-    fromSlide: string;
+    fromSlides: string;
+    slides: number[];
     general: string;
   } | null>(null);
   const [askError, setAskError] = useState<string | null>(null);
@@ -489,10 +490,15 @@ export default function WatchLecture({
         throw new Error(message);
       }
 
-      const result = parsed as { fromSlide: string; general: string };
+      const result = parsed as {
+        fromSlides: string;
+        slides: number[];
+        general: string;
+      };
       setAskResult({
         question: askInput.trim(),
-        fromSlide: result.fromSlide ?? "",
+        fromSlides: result.fromSlides ?? "",
+        slides: Array.isArray(result.slides) ? result.slides : [],
         general: result.general ?? "",
       });
     } catch (err) {
@@ -515,8 +521,12 @@ export default function WatchLecture({
     // present, the general explanation.
 
     const parts: string[] = [`Q: ${askResult.question}`];
-    if (askResult.fromSlide) {
-      parts.push(`A: ${askResult.fromSlide}`);
+    if (askResult.fromSlides) {
+      const refs =
+        askResult.slides.length > 0
+          ? ` (slide ${askResult.slides.join(", ")})`
+          : "";
+      parts.push(`A: ${askResult.fromSlides}${refs}`);
     }
     if (askResult.general) {
       parts.push(`General: ${askResult.general}`);
@@ -951,12 +961,41 @@ export default function WatchLecture({
 
           {askResult && !asking && (
             <div className="flex flex-col gap-3">
-              {askResult.fromSlide && (
+              {askResult.fromSlides && (
                 <div className="flex flex-col gap-1">
                   <p className="text-sm font-medium text-neutral-500 dark:text-neutral-400">
-                    From slide {currentSlide?.idx}
+                    {askResult.slides.length === 0 ? (
+                      "From your slides"
+                    ) : askResult.slides.length === 1 ? (
+                      <>
+                        From slide{" "}
+                        <button
+                          type="button"
+                          onClick={() => goToSlide(askResult.slides[0] - 1)}
+                          className="underline underline-offset-2"
+                        >
+                          {askResult.slides[0]}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        From slides{" "}
+                        {askResult.slides.map((slideNum, i) => (
+                          <span key={slideNum}>
+                            {i > 0 && (i === askResult.slides.length - 1 ? " and " : ", ")}
+                            <button
+                              type="button"
+                              onClick={() => goToSlide(slideNum - 1)}
+                              className="underline underline-offset-2"
+                            >
+                              {slideNum}
+                            </button>
+                          </span>
+                        ))}
+                      </>
+                    )}
                   </p>
-                  <p className="text-sm">{askResult.fromSlide}</p>
+                  <p className="text-sm">{askResult.fromSlides}</p>
                 </div>
               )}
               {askResult.general && (

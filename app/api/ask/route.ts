@@ -11,7 +11,7 @@ function checkIlmuEnv(): string | null {
 }
 
 const SYSTEM_PROMPT =
-  "You are a friendly tutor. The student may ask in English, Malay or a mix. Answer using two parts. from_slide: what this slide and, for context, the previous slide say about the question, in at most 3 short sentences of simple English, or an empty string if the slides do not cover it. general: if the slides do not fully answer the question, a short general explanation in at most 3 sentences of simple English, or an empty string if from_slide already fully answers it. Return JSON only: {\"from_slide\": \"...\", \"general\": \"...\"}";
+  "You are a friendly tutor. The student may ask in English, Malay or a mix. You are given the text of every slide in one lecture, and the slide the student is currently on. Answer using two parts. from_slides: answer the question using any slide in the lecture, preferring the current slide the student is on, in at most 3 short sentences of simple English, or an empty string if no slide covers it. slides: the slide numbers you used for the answer, as an array of integers (empty if from_slides is empty). general: if the slides do not fully answer the question, a short general explanation in at most 3 sentences of simple English, or an empty string if the slides already fully answer it. Return JSON only: {\"from_slides\": \"...\", \"slides\": [3], \"general\": \"...\"}";
 
 export async function POST(request: Request) {
   const missingEnv = checkIlmuEnv();
@@ -73,35 +73,51 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Slide not found." }, { status: 404 });
   }
 
-  // The previous slide in order, for context.
+  // The whole lecture's slides, each labelled, for the AI's context.
 
-  const { data: prevSlide } = await supabase
+  const { data: allSlides, error: allSlidesError } = await supabase
     .from("slides")
     .select("idx, text")
     .eq("lecture_id", lectureRow.id)
-    .lt("idx", slideRow.idx)
-    .order("idx", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+    .order("idx", { ascending: true });
 
-  let fromSlide: string;
+  if (allSlidesError || !allSlides) {
+    return NextResponse.json(
+      { error: "Could not load the lecture slides." },
+      { status: 500 }
+    );
+  }
+
+  const slideTexts = (allSlides as Array<{ idx: number; text: string | null }>)
+    .map((s) => `Slide ${s.idx}: ${(s.text ?? "").trim()}`)
+    .join("\n");
+
+  let fromSlides: string;
+  let usedSlides: number[];
   let general: string;
   try {
     const result = await chatJSON(
       SYSTEM_PROMPT,
       [
-        `Previous slide (context): ${prevSlide?.text?.trim() || "none"}`,
-        `This slide: ${slideRow.text?.trim() || ""}`,
+        `All slides of this lecture:\n${slideTexts}`,
+        `The student is currently on slide ${slideRow.idx}.`,
         `Student's question: ${question.trim()}`,
       ].join("\n\n")
     );
 
-    fromSlide =
-      typeof result.from_slide === "string" ? result.from_slide.trim() : "";
+    fromSlides =
+      typeof result.from_slides === "string" ? result.from_slides.trim() : "";
+
+    usedSlides = Array.isArray(result.slides)
+      ? result.slides.filter(
+          (n): n is number => typeof n === "number" && Number.isInteger(n)
+        )
+      : [];
+
     general =
       typeof result.general === "string" ? result.general.trim() : "";
 
-    if (!fromSlide && !general) {
+    if (!fromSlides && !general) {
       throw new Error("Reply missing both parts.");
     }
   } catch (err) {
@@ -115,5 +131,5 @@ export async function POST(request: Request) {
     );
   }
 
-  return NextResponse.json({ fromSlide, general });
+  return NextResponse.json({ fromSlides, slides: usedSlides, general });
 }
