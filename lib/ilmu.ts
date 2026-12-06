@@ -43,7 +43,8 @@ function extractFirstJson(content: string): unknown {
 
 export async function chatJSON(
   system: string,
-  user: string
+  user: string,
+  options?: { temperature?: number }
 ): Promise<Record<string, unknown>> {
   const apiKey = process.env.ILMU_API_KEY;
   if (!apiKey) {
@@ -69,6 +70,9 @@ export async function chatJSON(
           { role: "system", content: system },
           { role: "user", content: user },
         ],
+        ...(options?.temperature !== undefined
+          ? { temperature: options.temperature }
+          : {}),
       }),
     });
 

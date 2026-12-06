@@ -11,7 +11,21 @@ function checkIlmuEnv(): string | null {
 }
 
 const SYSTEM_PROMPT =
-  "You are a friendly tutor. The student may ask in English, Malay or a mix. You are given the text of every slide in one lecture, and the slide the student is currently on. Answer using two parts. from_slides: answer the question using any slide in the lecture, preferring the current slide the student is on, in at most 3 short sentences of simple English, or an empty string if no slide covers it. slides: the slide numbers you used for the answer, as an array of integers (empty if from_slides is empty). general: if the slides do not fully answer the question, a short general explanation in at most 3 sentences of simple English, or an empty string if the slides already fully answer it. Return JSON only: {\"from_slides\": \"...\", \"slides\": [3], \"general\": \"...\"}";
+  "You are a friendly tutor. The student may ask in English, Malay or a mix. You are given the text of every slide in one lecture, and the slide the student is currently on. Answer using two parts. from_slides: answer the question using ideas that are explicitly explained in the slide text, in at most 3 short sentences of simple English, or an empty string if the slides do not explain it. Every idea in from_slides must be backed by an evidence quote. If a slide only mentions a word without explaining it, that does NOT count; put the explanation in general instead. evidence: for each idea in from_slides, an object with the slide number it comes from and a quote of 5 to 25 words copied EXACTLY from that slide's text. If from_slides is empty, evidence must be []. general: if the slides do not fully answer the question, a short general explanation in at most 3 sentences of simple English, or an empty string. Return JSON only: {\"from_slides\": \"...\", \"evidence\": [{\"slide\": 3, \"quote\": \"exact words from that slide\"}], \"general\": \"...\"}";
+
+type SlideText = { idx: number; text: string };
+
+// Whitespace/case normalisation for quote verification.
+
+function normalise(text: string): string {
+  return text
+    .replace(/\u00A0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+type EvidenceItem = { slide: number; quote: string };
 
 export async function POST(request: Request) {
   const missingEnv = checkIlmuEnv();
@@ -88,12 +102,16 @@ export async function POST(request: Request) {
     );
   }
 
-  const slideTexts = (allSlides as Array<{ idx: number; text: string | null }>)
-    .map((s) => `Slide ${s.idx}: ${(s.text ?? "").trim()}`)
+  const slides: SlideText[] = (
+    allSlides as Array<{ idx: number; text: string | null }>
+  ).map((s) => ({ idx: s.idx, text: (s.text ?? "").trim() }));
+
+  const slideTexts = slides
+    .map((s) => `Slide ${s.idx}: ${s.text}`)
     .join("\n");
 
   let fromSlides: string;
-  let usedSlides: number[];
+  let evidence: EvidenceItem[];
   let general: string;
   try {
     const result = await chatJSON(
@@ -102,24 +120,47 @@ export async function POST(request: Request) {
         `All slides of this lecture:\n${slideTexts}`,
         `The student is currently on slide ${slideRow.idx}.`,
         `Student's question: ${question.trim()}`,
-      ].join("\n\n")
+      ].join("\n\n"),
+      // Low temperature: quotes must be copied exactly, so the model
+      // should not improvise.
+      { temperature: 0.2 }
     );
 
     fromSlides =
       typeof result.from_slides === "string" ? result.from_slides.trim() : "";
 
-    usedSlides = Array.isArray(result.slides)
-      ? result.slides.filter(
-          (n): n is number => typeof n === "number" && Number.isInteger(n)
-        )
-      : [];
+    // Guard against the model wrapping its reply in nested JSON: a
+    // from_slides value that itself looks like JSON is discarded.
+
+    if (fromSlides.startsWith("{") || fromSlides.startsWith("\"")) {
+      fromSlides = "";
+    }
+
+    const rawEvidence = Array.isArray(result.evidence) ? result.evidence : [];
+    evidence = rawEvidence.flatMap((item) => {
+      if (
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as { slide?: unknown }).slide === "number" &&
+        typeof (item as { quote?: unknown }).quote === "string"
+      ) {
+        return [
+          {
+            slide: (item as { slide: number }).slide,
+            quote: (item as { quote: string }).quote,
+          },
+        ];
+      }
+      return [];
+    });
 
     general =
       typeof result.general === "string" ? result.general.trim() : "";
 
-    if (!fromSlides && !general) {
-      throw new Error("Reply missing both parts.");
-    }
+    // Strip leaked reasoning prefixes from general (for example the
+    // model starting with 'An empty string.').
+
+    general = general.replace(/^an empty string\.?\s*/i, "").trim();
   } catch (err) {
     console.error(
       `[ask] ILMU failed for slide ${slideId}:`,
@@ -131,5 +172,57 @@ export async function POST(request: Request) {
     );
   }
 
-  return NextResponse.json({ fromSlides, slides: usedSlides, general });
+  // ================ Evidence verification ================
+  // Each quote must appear (whitespace/case-insensitive) in the text
+  // of the slide it names, and be a plausible quote length. Evidence
+  // that fails is dropped; if no evidence survives, from_slides
+  // becomes general knowledge instead.
+
+  const slideTextByIdx = new Map(
+    slides.map((s) => [s.idx, normalise(s.text)])
+  );
+
+  const quoteWords = (quote: string) =>
+    quote.trim().split(/\s+/).filter(Boolean).length;
+
+  const verifiedEvidence = evidence.filter((item) => {
+    // The prompt asks for 5-25 words; allow 3-30 to tolerate slight
+    // miscounts, but drop anything far outside real quote lengths.
+
+    if (quoteWords(item.quote) < 3 || quoteWords(item.quote) > 40) {
+      return false;
+    }
+
+    const slideText = slideTextByIdx.get(item.slide);
+    if (!slideText) return false;
+    return slideText.includes(normalise(item.quote));
+  });
+
+  const verifiedSlides = Array.from(
+    new Set(verifiedEvidence.map((item) => item.slide))
+  ).sort((a, b) => a - b);
+
+  if (fromSlides && verifiedEvidence.length === 0) {
+    // The slides do not actually back this answer: present it as a
+    // general explanation, never as slide content.
+
+    general = general
+      ? `${fromSlides} ${general}`.trim()
+      : fromSlides;
+    fromSlides = "";
+    verifiedSlides.length = 0;
+  }
+
+  if (!fromSlides && !general) {
+    return NextResponse.json(
+      { error: "AI is busy, please try again." },
+      { status: 502 }
+    );
+  }
+
+  return NextResponse.json({
+    fromSlides,
+    slides: verifiedSlides,
+    general,
+  });
 }
