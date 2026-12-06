@@ -828,13 +828,13 @@ export default function WatchLecture({
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-3">
             <button
               type="button"
               onClick={() => goToSlide(currentIdx - 1)}
               disabled={currentIdx === 0}
-              className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
+              className="rounded-full border border-black/[.08] px-4 py-2.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
             >
               Previous slide
             </button>
@@ -842,24 +842,24 @@ export default function WatchLecture({
               type="button"
               onClick={() => goToSlide(currentIdx + 1)}
               disabled={currentIdx === slidesState.length - 1}
-              className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
+              className="rounded-full border border-black/[.08] px-4 py-2.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
             >
               Next slide
             </button>
           </div>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <button
               type="button"
               onClick={handleReplay}
               disabled={!videoUrl}
-              className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
+              className="rounded-full border border-black/[.08] px-4 py-2.5 text-sm font-medium transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-white/[.145] dark:hover:bg-neutral-800"
             >
               Replay this slide
             </button>
             <button
               type="button"
               onClick={handleTakeNote}
-              className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
+              className="rounded-full border border-black/[.08] px-4 py-2.5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
             >
               Take note
             </button>
@@ -952,7 +952,7 @@ export default function WatchLecture({
                   <button
                     type="button"
                     onClick={handleSaveAskToNotes}
-                    className="self-start text-sm text-neutral-500 underline underline-offset-4 transition-colors hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
+                    className="min-h-11 self-start py-2 text-sm text-neutral-500 underline underline-offset-4 transition-colors hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
                   >
                     Save to my notes
                   </button>
@@ -1068,7 +1068,7 @@ export default function WatchLecture({
                   <button
                     type="button"
                     onClick={() => handleDeleteNote(note.id)}
-                    className="shrink-0 text-xs text-neutral-400 underline underline-offset-2 transition-colors hover:text-red-500"
+                    className="min-h-11 shrink-0 self-start px-1 text-xs text-neutral-400 underline underline-offset-2 transition-colors hover:text-red-500"
                   >
                     Delete
                   </button>
@@ -1110,7 +1110,7 @@ export default function WatchLecture({
                       <button
                         type="button"
                         onClick={() => window.location.reload()}
-                        className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
+                        className="rounded-full border border-black/[.08] px-4 py-2.5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
                       >
                         Reload
                       </button>
@@ -1118,7 +1118,7 @@ export default function WatchLecture({
                       <button
                         type="button"
                         onClick={handleSubmitAnswer}
-                        className="rounded-full border border-black/[.08] px-4 py-1.5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
+                        className="rounded-full border border-black/[.08] px-4 py-2.5 text-sm font-medium transition-colors hover:bg-neutral-100 dark:border-white/[.145] dark:hover:bg-neutral-800"
                       >
                         Retry
                       </button>
@@ -1200,7 +1200,7 @@ export default function WatchLecture({
                   setGrade(null);
                   setAnswerSaved(false);
                 }}
-                className="text-sm font-medium underline underline-offset-4"
+                className="min-h-11 py-2 text-sm font-medium underline underline-offset-4"
               >
                 Answer again
               </button>

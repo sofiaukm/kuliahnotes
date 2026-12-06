@@ -32,18 +32,20 @@ export default async function Lectures() {
     .order("created_at", { ascending: false });
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-10 p-8 sm:p-12">
-      <header className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold tracking-tight">Hi, {nickname}</h1>
+    <main className="mx-auto flex min-h-screen w-full max-w-2xl flex-col gap-10 p-6 sm:p-12">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="break-words text-2xl font-bold tracking-tight sm:text-3xl">
+          Hi, {nickname}
+        </h1>
         <SignOutButton />
       </header>
 
       <section className="flex flex-col gap-4">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-semibold">My lectures</h2>
           <Link
             href="/lectures/new"
-            className="rounded-full bg-foreground px-5 py-2 text-sm font-medium text-background transition-colors hover:bg-neutral-700 dark:hover:bg-neutral-300"
+            className="min-h-11 rounded-full bg-foreground px-5 py-2.5 text-sm font-medium text-background transition-colors hover:bg-neutral-700 dark:hover:bg-neutral-300"
           >
             Add lecture
           </Link>
