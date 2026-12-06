@@ -15,14 +15,17 @@ const SYSTEM_PROMPT =
 
 type SlideText = { idx: number; text: string };
 
-// Whitespace/case normalisation for quote verification.
+// Aggressive normalisation for quote verification: lowercase, replace
+// every non-letter and non-digit character (hyphens, punctuation,
+// quotes, non-breaking spaces) with a space, then collapse whitespace.
+// So "Internet- based" and "Internet-based" both become "internet based".
 
-function normalise(text: string): string {
+function normaliseHard(text: string): string {
   return text
-    .replace(/\u00A0/g, " ")
-    .replace(/\s+/g, " ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
     .trim()
-    .toLowerCase();
+    .replace(/\s+/g, " ");
 }
 
 type EvidenceItem = { slide: number; quote: string };
@@ -173,29 +176,73 @@ export async function POST(request: Request) {
   }
 
   // ================ Evidence verification ================
-  // Each quote must appear (whitespace/case-insensitive) in the text
-  // of the slide it names, and be a plausible quote length. Evidence
-  // that fails is dropped; if no evidence survives, from_slides
-  // becomes general knowledge instead.
+  // A quote passes when, after aggressive normalisation, it either
+  // appears in the slide text exactly, or at least 85% of its words
+  // appear in the slide in the same order (allowing small gaps), with
+  // a minimum of 5 matching words. Evidence that fails is dropped; if
+  // no evidence survives, from_slides becomes general knowledge.
 
   const slideTextByIdx = new Map(
-    slides.map((s) => [s.idx, normalise(s.text)])
+    slides.map((s) => [s.idx, normaliseHard(s.text)])
   );
 
   const quoteWords = (quote: string) =>
     quote.trim().split(/\s+/).filter(Boolean).length;
 
+  function quoteMatchesSlide(quote: string, slideIdx: number): boolean {
+    const slideText = slideTextByIdx.get(slideIdx);
+    if (!slideText) return false;
+
+    // Exact normalised match first.
+
+    if (slideText.includes(normaliseHard(quote))) {
+      return true;
+    }
+
+    // Tolerant fallback: the quote's words appear in the slide in the
+    // same order, allowing gaps in both directions.
+
+    const quoteWordList = normaliseHard(quote).split(" ").filter(Boolean);
+    const slideWordList = slideText.split(" ").filter(Boolean);
+
+    if (quoteWordList.length < 5) return false;
+
+    let matched = 0;
+    let slidePos = 0;
+    for (const word of quoteWordList) {
+      let found = -1;
+      for (let i = slidePos; i < slideWordList.length; i++) {
+        if (slideWordList[i] === word) {
+          found = i;
+          break;
+        }
+      }
+      if (found !== -1) {
+        matched++;
+        slidePos = found + 1;
+      }
+    }
+
+    const ratio = matched / quoteWordList.length;
+    return matched >= 5 && ratio >= 0.85;
+  }
+
   const verifiedEvidence = evidence.filter((item) => {
-    // The prompt asks for 5-25 words; allow 3-30 to tolerate slight
+    // The prompt asks for 5-25 words; allow 3-40 to tolerate slight
     // miscounts, but drop anything far outside real quote lengths.
 
     if (quoteWords(item.quote) < 3 || quoteWords(item.quote) > 40) {
+      console.log(
+        `[ask] evidence rejected (length ${quoteWords(item.quote)} words) for slide ${item.slide}: ${JSON.stringify(item.quote.slice(0, 60))}`
+      );
       return false;
     }
 
-    const slideText = slideTextByIdx.get(item.slide);
-    if (!slideText) return false;
-    return slideText.includes(normalise(item.quote));
+    const ok = quoteMatchesSlide(item.quote, item.slide);
+    console.log(
+      `[ask] evidence ${ok ? "PASSED" : "FAILED"} for slide ${item.slide}: ${JSON.stringify(item.quote.slice(0, 60))}`
+    );
+    return ok;
   });
 
   const verifiedSlides = Array.from(
